@@ -45,7 +45,7 @@ works from v15.0.5 onward).
 
 ```bash
 cd $PATH_TO_YOUR_BENCH
-bench get-app $URL_OF_THIS_REPO --branch main
+bench get-app https://github.com/globcomqatar/ai_factory --branch main
 bench --site $SITE_NAME install-app ai_factory
 bench --site $SITE_NAME migrate
 bench build --app ai_factory
@@ -69,8 +69,8 @@ Frappe Cloud installs apps straight from a Git repository — no local bench req
    published).
 2. In the Frappe Cloud dashboard, open your **Bench** (or create one) and go to
    **Apps → Add App**.
-3. Paste this repository's URL and pick
-   the branch to deploy (`main`).
+3. Paste `https://github.com/globcomqatar/ai_factory` (grant Frappe Cloud access to this
+   private repo when prompted) and pick the branch to deploy (`main`).
 4. Frappe Cloud will validate `pyproject.toml`/`requirements.txt` and add the app to the
    bench's build. Trigger a **Deploy** — this rebuilds the bench with `ai_factory` included.
 5. Once the deploy finishes, go to your **Site → Apps** and click **Install** next to
