@@ -1,0 +1,293 @@
+{
+ "actions": [],
+ "creation": "2026-07-06 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "bench_path",
+  "apps_path",
+  "target_app_name",
+  "column_break_settings",
+  "claude_code_command",
+  "test_command",
+  "allowed_project_path",
+  "section_execution_control",
+  "enable_claude_execution",
+  "enable_test_execution",
+  "column_break_execution_control",
+  "command_timeout_seconds",
+  "max_log_chars",
+  "section_real_development",
+  "enable_real_development",
+  "enable_file_change_capture",
+  "column_break_real_development",
+  "enable_bench_build",
+  "enable_bench_migrate",
+  "enable_bench_restart",
+  "section_commands",
+  "site_name",
+  "build_command",
+  "migrate_command",
+  "column_break_commands",
+  "restart_command",
+  "git_status_command",
+  "git_diff_command",
+  "section_runtime_stabilization",
+  "allow_parallel_executions",
+  "allow_retry_failed_step",
+  "allow_cancel_execution",
+  "column_break_runtime_stabilization",
+  "max_parallel_executions",
+  "default_execution_mode",
+  "section_test_templates",
+  "smoke_test_command",
+  "quick_validation_command",
+  "full_validation_command"
+ ],
+ "fields": [
+  {
+   "fieldname": "bench_path",
+   "fieldtype": "Data",
+   "label": "Bench Path"
+  },
+  {
+   "fieldname": "apps_path",
+   "fieldtype": "Data",
+   "label": "Apps Path"
+  },
+  {
+   "default": "ai_assistant",
+   "fieldname": "target_app_name",
+   "fieldtype": "Data",
+   "label": "Target App Name"
+  },
+  {
+   "fieldname": "column_break_settings",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "claude",
+   "fieldname": "claude_code_command",
+   "fieldtype": "Data",
+   "label": "Claude Code Command"
+  },
+  {
+   "fieldname": "test_command",
+   "fieldtype": "Data",
+   "label": "Test Command"
+  },
+  {
+   "fieldname": "allowed_project_path",
+   "fieldtype": "Data",
+   "label": "Allowed Project Path"
+  },
+  {
+   "fieldname": "section_execution_control",
+   "fieldtype": "Section Break",
+   "label": "Execution Control"
+  },
+  {
+   "default": "0",
+   "description": "Master switch — when unchecked, Claude Code Agent is skipped for every AI Command.",
+   "fieldname": "enable_claude_execution",
+   "fieldtype": "Check",
+   "label": "Enable Claude Execution"
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_test_execution",
+   "fieldtype": "Check",
+   "label": "Enable Test Execution"
+  },
+  {
+   "fieldname": "column_break_execution_control",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "900",
+   "fieldname": "command_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Command Timeout (seconds)"
+  },
+  {
+   "default": "50000",
+   "fieldname": "max_log_chars",
+   "fieldtype": "Int",
+   "label": "Max Log Characters"
+  },
+  {
+   "fieldname": "section_real_development",
+   "fieldtype": "Section Break",
+   "label": "Real Development Controls"
+  },
+  {
+   "default": "0",
+   "description": "Master switch — required for any execution mode that lets Claude Code modify files (Development, Development + Test, + Build, + Migrate, Full Local Run). Read Only and Plan Only work without this.",
+   "fieldname": "enable_real_development",
+   "fieldtype": "Check",
+   "label": "Enable Real Development"
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_file_change_capture",
+   "fieldtype": "Check",
+   "label": "Enable File Change Capture"
+  },
+  {
+   "fieldname": "column_break_real_development",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_bench_build",
+   "fieldtype": "Check",
+   "label": "Enable Bench Build"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_bench_migrate",
+   "fieldtype": "Check",
+   "label": "Enable Bench Migrate"
+  },
+  {
+   "default": "0",
+   "description": "Reserved for a future controlled-restart action. Not invoked automatically by the Wave 3 pipeline.",
+   "fieldname": "enable_bench_restart",
+   "fieldtype": "Check",
+   "label": "Enable Bench Restart"
+  },
+  {
+   "fieldname": "section_commands",
+   "fieldtype": "Section Break",
+   "label": "Commands"
+  },
+  {
+   "description": "Used to build the default migrate_command and detect it when not explicitly set.",
+   "fieldname": "site_name",
+   "fieldtype": "Data",
+   "label": "Site Name"
+  },
+  {
+   "default": "bench build",
+   "fieldname": "build_command",
+   "fieldtype": "Data",
+   "label": "Build Command"
+  },
+  {
+   "description": "Leave blank to auto-build from site_name (bench --site [site_name] migrate).",
+   "fieldname": "migrate_command",
+   "fieldtype": "Data",
+   "label": "Migrate Command"
+  },
+  {
+   "fieldname": "column_break_commands",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "bench restart",
+   "fieldname": "restart_command",
+   "fieldtype": "Data",
+   "label": "Restart Command"
+  },
+  {
+   "default": "git status --short",
+   "fieldname": "git_status_command",
+   "fieldtype": "Data",
+   "label": "Git Status Command"
+  },
+  {
+   "default": "git diff --stat",
+   "fieldname": "git_diff_command",
+   "fieldtype": "Data",
+   "label": "Git Diff Command"
+  },
+  {
+   "fieldname": "section_runtime_stabilization",
+   "fieldtype": "Section Break",
+   "label": "Runtime Stabilization"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_parallel_executions",
+   "fieldtype": "Check",
+   "label": "Allow Parallel Executions"
+  },
+  {
+   "default": "1",
+   "fieldname": "allow_retry_failed_step",
+   "fieldtype": "Check",
+   "label": "Allow Retry Failed Step"
+  },
+  {
+   "default": "1",
+   "fieldname": "allow_cancel_execution",
+   "fieldtype": "Check",
+   "label": "Allow Cancel Execution"
+  },
+  {
+   "fieldname": "column_break_runtime_stabilization",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "description": "Only used when allow_parallel_executions is enabled.",
+   "fieldname": "max_parallel_executions",
+   "fieldtype": "Int",
+   "label": "Max Parallel Executions"
+  },
+  {
+   "default": "Development",
+   "fieldname": "default_execution_mode",
+   "fieldtype": "Select",
+   "label": "Default Execution Mode",
+   "options": "Planning Only\nDevelopment\nReview Only\nFull Pipeline"
+  },
+  {
+   "fieldname": "section_test_templates",
+   "fieldtype": "Section Break",
+   "label": "Test Command Templates"
+  },
+  {
+   "default": "bench --site all list-apps",
+   "fieldname": "smoke_test_command",
+   "fieldtype": "Data",
+   "label": "Smoke Test Command"
+  },
+  {
+   "default": "bench --site all list-apps",
+   "fieldname": "quick_validation_command",
+   "fieldtype": "Data",
+   "label": "Quick Validation Command"
+  },
+  {
+   "default": "bench --site all list-apps",
+   "fieldname": "full_validation_command",
+   "fieldtype": "Data",
+   "label": "Full Validation Command"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-07-08 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

@@ -1,0 +1,92 @@
+{
+ "charts": [],
+ "content": "[{\"id\":\"hdr-shortcuts\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>AI Factory</b></span>\",\"col\":12}},{\"id\":\"sc-command-center\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Command Center\",\"col\":3}},{\"id\":\"sc-dashboard\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Factory Dashboard\",\"col\":3}},{\"id\":\"sc-settings\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Factory Settings\",\"col\":3}},{\"id\":\"spacer-1\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"hdr-masters\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>Records</b></span>\",\"col\":12}},{\"id\":\"card-records\",\"type\":\"card\",\"data\":{\"card_name\":\"AI Factory\",\"col\":4}}]",
+ "creation": "2026-07-06 00:00:00",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "dashboard-list",
+ "idx": 1,
+ "indicator_color": "",
+ "is_hidden": 0,
+ "label": "AI Factory",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "AI Factory",
+   "link_count": 3,
+   "link_type": "DocType",
+   "onboard": 1,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "AI Command",
+   "link_count": 0,
+   "link_to": "AI Command",
+   "link_type": "DocType",
+   "onboard": 1,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "AI Execution Step",
+   "link_count": 0,
+   "link_to": "AI Execution Step",
+   "link_type": "DocType",
+   "onboard": 1,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "AI Factory Settings",
+   "link_count": 0,
+   "link_to": "AI Factory Settings",
+   "link_type": "DocType",
+   "onboard": 1,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-07-07 08:46:45.643507",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 30.0,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "AI Command Center",
+   "link_to": "ai-command-center",
+   "type": "Page"
+  },
+  {
+   "color": "Green",
+   "doc_view": "",
+   "label": "AI Factory Dashboard",
+   "link_to": "ai-factory-dashboard",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "AI Factory Settings",
+   "link_to": "AI Factory Settings",
+   "type": "DocType"
+  }
+ ],
+ "title": "AI Factory"
+}

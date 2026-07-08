@@ -1,0 +1,16 @@
+{
+ "creation": "2026-07-06 00:00:00.000000",
+ "doctype": "Page",
+ "modified": "2026-07-06 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "ai-factory-dashboard",
+ "owner": "Administrator",
+ "page_name": "ai-factory-dashboard",
+ "roles": [
+  {
+   "role": "All"
+  }
+ ],
+ "title": "AI Factory Dashboard"
+}

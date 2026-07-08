@@ -1,0 +1,3385 @@
+# Copyright (c) 2026, Globcom Qatar and contributors
+# For license information, please see license.txt
+
+"""AI CTO planning + controlled Claude Code execution pipeline.
+
+Wave 2 scope: CEO Command -> AI CTO Planning -> Claude Code Execution -> Test
+Command -> Dashboard Result. Kept in place for backward compatibility
+(start_execution / run_claude_code / _run_pipeline).
+
+Wave 3 scope: CEO Command -> AI CTO Plan -> Preflight Safety Check -> Claude
+Code Development -> File Change Capture -> Test Runner -> Bench Build/Migrate
+(optional) -> Final Result -> Frontend Ready for Manual Testing
+(start_development_execution / _run_development_pipeline). Real file
+modification is only ever allowed when AI Factory Settings.enable_real_development
+is explicitly enabled, and every command still ends with requires_manual_review=1.
+No step ever pushes to git, deploys, or runs a destructive command.
+
+Wave 4 scope: same architecture, made observable and verifiable in real time —
+Claude/Test/Build/Migrate now stream their output line-by-line into the
+dashboard as they run (stream_process), a frontend validation checklist is
+generated from the AI CTO plan and tracked per-item (AI Frontend Validation
+Item), and a lightweight runtime health check surfaces whether the bench/
+Claude CLI/target path are actually usable.
+
+Wave 5 scope: runtime stabilization for repeated real use — a single-execution
+lock (allow_parallel_executions), cooperative cancellation between pipeline
+stages (never a mid-subprocess force-kill), retry of one failed stage that
+resumes the remaining pipeline on success, a full audit trail (AI Runtime
+Audit Log) for every meaningful lifecycle event, a lightweight MVP readiness
+checklist, a runtime audit report, reference-only test command templates, a
+manually-triggered smoke test, and final MVP acceptance tracking. No new
+architecture and no loosened safety — same target-path restriction, same
+blocked-command list, same enable_real_development gate.
+"""
+
+import logging
+import os
+import re
+import shlex
+import subprocess
+import threading
+import time
+import traceback
+from datetime import timedelta
+
+import frappe
+from frappe.utils import cint, get_bench_path, get_datetime, now_datetime
+
+from ai_factory.api import STEP_FIELDS, get_dashboard_data
+from ai_factory.utils.db_retry import run_with_deadlock_retry
+
+# How recently the exact same audit-log event (command/type/message/step/
+# status) must have been written for a new insert to be treated as a
+# duplicate and skipped — see create_audit_log().
+AUDIT_LOG_DEDUP_WINDOW_SECONDS = 5
+
+STEP_NAMES = {
+	"cto": "AI CTO Agent",
+	"preflight": "Preflight Check",
+	"claude": "Claude Code Agent",
+	"file_capture": "File Change Capture",
+	"test": "Test Runner",
+	"build": "Build Runner",
+	"migrate": "Migration Runner",
+	"result": "Final Result",
+}
+
+# Stages that make up the resumable part of the pipeline (everything after the
+# AI CTO plan). Order matters — retry_failed_step / rerun_step continue from the
+# stage AFTER whichever one is being retried.
+STAGE_ORDER = ["preflight", "claude", "file_capture", "test", "build", "migrate"]
+
+DEFAULT_TEST_COMMAND = "bench --site all list-apps"
+
+BLOCKED_COMMAND_PATTERNS = [
+	"rm -rf",
+	"sudo",
+	"docker",
+	"git push",
+	"git reset --hard",
+	"git clean",
+	"bench drop-site",
+	"bench uninstall-app",
+	"bench destroy",
+	"chmod 777",
+	"chown",
+	"curl | sh",
+	"wget | sh",
+]
+
+# Application-level log (logs/ai_factory_safety.log) so every safety-validator
+# decision is traceable without polluting the Error Log or the user-facing
+# message log — see validate_safe_command(). Explicit level: frappe.logger()
+# defaults to WARNING/ERROR outside the dev server, which would silently drop
+# the INFO "Command validated" entries this is meant to guarantee.
+_safety_logger = frappe.logger("ai_factory_safety", allow_site=True)
+_safety_logger.setLevel(logging.INFO)
+
+# Per-mode capability flags used to gate the Wave 3 pipeline.
+# requires_real_dev: Claude may only modify files when AI Factory Settings.enable_real_development=1
+# read_only: Claude is explicitly instructed not to touch any files
+# test/build/migrate: whether this mode requests that stage (ORed with the matching settings toggle)
+EXECUTION_MODES = {
+	"Plan Only": {"run_claude": False, "requires_real_dev": False, "read_only": False, "test": False, "build": False, "migrate": False},
+	"Read Only": {"run_claude": True, "requires_real_dev": False, "read_only": True, "test": True, "build": False, "migrate": False},
+	# "Development" now runs tests (test: True) to match the AI Command
+	# Center's restored Execution Mode selector, whose own "Development"
+	# option is documented to run Claude Code, capture file changes, AND run
+	# tests — this key was unreachable from any current UI before that
+	# restore, so widening it doesn't change any observed behavior.
+	"Development": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": False, "migrate": False},
+	"Development + Test": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": False, "migrate": False},
+	"Development + Test + Build": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": True, "migrate": False},
+	"Development + Test + Migrate": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": False, "migrate": True},
+	"Full Local Run": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": True, "migrate": True},
+	# AI Command Center Execution Mode selector (restored 2026-07-08) — these
+	# three map to existing, already-exercised flag combinations rather than
+	# introducing new pipeline behavior. Without these entries, selecting
+	# them would silently fall back to DEFAULT_EXECUTION_MODE's flags instead
+	# of the behavior documented for each mode.
+	"Planning Only": {"run_claude": False, "requires_real_dev": False, "read_only": False, "test": False, "build": False, "migrate": False},
+	"Review Only": {"run_claude": True, "requires_real_dev": False, "read_only": True, "test": True, "build": False, "migrate": False},
+	# 15.0.17 (final Phase 1 patch): Full Pipeline is now the Command Center's
+	# default and runs the complete Phase 1 pipeline for real — Claude Code,
+	# file capture, tests, AND Deployment Agent (build + migrate, which is
+	# also what installs a newly created project app on the site — see
+	# run_migrate/_ensure_app_installed_on_site). No longer a Phase 2 preview.
+	"Full Pipeline": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": True, "migrate": True},
+}
+DEFAULT_EXECUTION_MODE = "Development + Test"
+
+CLAUDE_PROMPT_TEMPLATE = """You are Claude Code working on a Frappe app inside Docker.
+Target app: {target_app}.
+Use the AI CTO plan below.
+Implement only the requested changes.
+Do not push to git.
+Do not deploy.
+Do not run destructive commands.
+After coding, summarize:
+- files changed
+- logic added
+- tests recommended
+- risks
+
+AI CTO Plan:
+{plan}
+"""
+
+CLAUDE_DEV_PROMPT_TEMPLATE = """You are Claude Code working inside a Frappe/ERPNext Docker bench.
+
+Target App:
+{target_app}
+
+Allowed Working Directory:
+{target_app_path}
+
+Strict Rules:
+{strict_rules}
+
+CEO Command:
+{command_title}
+{command_message}
+
+AI CTO Plan:
+{plan}
+
+Expected Output:
+1. Files changed
+2. What was implemented
+3. Any migrations required
+4. Any build required
+5. Suggested frontend test steps
+6. Risks or manual review notes
+"""
+
+BASE_STRICT_RULES = [
+	"Modify only files inside the target app path.",
+	"Do not modify frappe, erpnext, or other apps.",
+	"Do not push to Git.",
+	"Do not deploy.",
+	"Do not delete files unless clearly necessary and explained.",
+	"Do not run destructive commands.",
+	"Do not change production data.",
+	"Keep changes small and focused.",
+	"After coding, provide a development summary.",
+]
+
+READ_ONLY_RULE = "READ ONLY MODE: Do not create, modify, or delete any files — inspect and report only."
+
+# 15.0.16: trimmed from a 10-item checklist to these 5 — a shorter, faster
+# manual pass. Only affects new commands; existing commands keep whatever
+# checklist they already have (execution history is never rewritten).
+DEFAULT_VALIDATION_ITEMS = [
+	{"item_title": "Page loads correctly", "item_description": "Open the affected page and confirm it loads without errors."},
+	{"item_title": "Layout is responsive", "item_description": "Check the layout at desktop and mobile widths."},
+	{"item_title": "No browser console errors", "item_description": "Open browser dev tools console and check for errors."},
+	{"item_title": "Main button/action works", "item_description": "Exercise the primary action this command was meant to add/change."},
+	{"item_title": "Final frontend confirmation", "item_description": "Overall confirmation that the change works as requested."},
+]
+
+FRONTEND_STATUS_MESSAGES = {
+	"Passed": "Frontend validation passed",
+	"Failed": "Frontend validation failed",
+	"Blocked": "Frontend validation blocked",
+}
+
+# Suggested-fix text for the Error Summary Panel, keyed by step name.
+ERROR_SUGGESTIONS = {
+	STEP_NAMES["preflight"]: "Check AI Factory Settings (paths, Claude CLI, bench, site_name) and fix the listed problems.",
+	STEP_NAMES["claude"]: "Review the Claude Code log for the exact error. Confirm enable_real_development and claude_code_command are correct.",
+	STEP_NAMES["file_capture"]: "Confirm git is available and the target app path is a valid git repository.",
+	STEP_NAMES["test"]: "Review test_command in AI Factory Settings and the Test Runner log for the failing command's output.",
+	STEP_NAMES["build"]: "Review build_command in AI Factory Settings and the Build Runner log.",
+	STEP_NAMES["migrate"]: "Review migrate_command in AI Factory Settings and the Migration Runner log.",
+	STEP_NAMES["cto"]: "Review the AI CTO Agent log — plan generation failed before any external command ran.",
+}
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def detect_site_name():
+	"""Best-effort detection of the current site from the Frappe context."""
+	return getattr(frappe.local, "site", None) or None
+
+
+def get_settings():
+	"""Return AI Factory Settings, filling in safe defaults for any missing fields.
+
+	Check/Int fields are cast to 0 by the ORM even when never saved, so a plain
+	`is None` test can't tell "unset" from "explicitly disabled". We check the raw
+	tabSingles row instead to apply JSON defaults only on true first-run.
+	"""
+	settings = frappe.get_single("AI Factory Settings")
+	raw = frappe.db.get_singles_dict("AI Factory Settings") or {}
+	dirty = False
+
+	if not settings.get("bench_path"):
+		settings.bench_path = get_bench_path()
+		dirty = True
+
+	if not settings.get("apps_path"):
+		settings.apps_path = os.path.join(settings.bench_path, "apps")
+		dirty = True
+
+	if not settings.get("target_app_name"):
+		settings.target_app_name = "ai_assistant"
+		dirty = True
+
+	if not settings.get("claude_code_command"):
+		settings.claude_code_command = "claude"
+		dirty = True
+
+	if not settings.get("test_command"):
+		settings.test_command = DEFAULT_TEST_COMMAND
+		dirty = True
+
+	if not settings.get("allowed_project_path"):
+		settings.allowed_project_path = os.path.join(settings.apps_path, settings.target_app_name)
+		dirty = True
+
+	if "enable_claude_execution" not in raw:
+		settings.enable_claude_execution = 0
+		dirty = True
+
+	if "enable_test_execution" not in raw:
+		settings.enable_test_execution = 1
+		dirty = True
+
+	if "command_timeout_seconds" not in raw or not cint(raw.get("command_timeout_seconds")):
+		settings.command_timeout_seconds = 900
+		dirty = True
+
+	if "max_log_chars" not in raw or not cint(raw.get("max_log_chars")):
+		settings.max_log_chars = 50000
+		dirty = True
+
+	if not settings.get("site_name"):
+		detected = detect_site_name()
+		if detected:
+			settings.site_name = detected
+			dirty = True
+
+	if not settings.get("build_command"):
+		settings.build_command = "bench build"
+		dirty = True
+
+	if not settings.get("migrate_command"):
+		site = settings.get("site_name") or detect_site_name()
+		if site:
+			settings.migrate_command = f"bench --site {site} migrate"
+			dirty = True
+
+	if not settings.get("restart_command"):
+		settings.restart_command = "bench restart"
+		dirty = True
+
+	if not settings.get("git_status_command"):
+		settings.git_status_command = "git status --short"
+		dirty = True
+
+	if not settings.get("git_diff_command"):
+		settings.git_diff_command = "git diff --stat"
+		dirty = True
+
+	if "enable_real_development" not in raw:
+		settings.enable_real_development = 0
+		dirty = True
+
+	if "enable_file_change_capture" not in raw:
+		settings.enable_file_change_capture = 1
+		dirty = True
+
+	if "enable_bench_build" not in raw:
+		settings.enable_bench_build = 0
+		dirty = True
+
+	if "enable_bench_migrate" not in raw:
+		settings.enable_bench_migrate = 0
+		dirty = True
+
+	if "enable_bench_restart" not in raw:
+		settings.enable_bench_restart = 0
+		dirty = True
+
+	if "allow_parallel_executions" not in raw:
+		settings.allow_parallel_executions = 0
+		dirty = True
+
+	if "allow_retry_failed_step" not in raw:
+		settings.allow_retry_failed_step = 1
+		dirty = True
+
+	if "allow_cancel_execution" not in raw:
+		settings.allow_cancel_execution = 1
+		dirty = True
+
+	if "max_parallel_executions" not in raw or not cint(raw.get("max_parallel_executions")):
+		settings.max_parallel_executions = 1
+		dirty = True
+
+	if not settings.get("default_execution_mode"):
+		settings.default_execution_mode = DEFAULT_EXECUTION_MODE
+		dirty = True
+
+	if not settings.get("smoke_test_command"):
+		settings.smoke_test_command = DEFAULT_TEST_COMMAND
+		dirty = True
+
+	if not settings.get("quick_validation_command"):
+		settings.quick_validation_command = DEFAULT_TEST_COMMAND
+		dirty = True
+
+	if not settings.get("full_validation_command"):
+		settings.full_validation_command = DEFAULT_TEST_COMMAND
+		dirty = True
+
+	if dirty:
+		def _write():
+			settings.flags.ignore_permissions = True
+			settings.save(ignore_permissions=True)
+			frappe.db.commit()
+
+		run_with_deadlock_retry(_write)
+
+	return settings
+
+
+def _is_within(path, parent):
+	path = os.path.realpath(path)
+	parent = os.path.realpath(parent)
+	return path == parent or path.startswith(parent + os.sep)
+
+
+def get_target_paths(settings=None):
+	"""Resolve and validate bench/app paths. Throws if the target app path escapes
+	the configured allowed_project_path (Security Rule 6)."""
+	settings = settings or get_settings()
+
+	bench_path = os.path.realpath(settings.bench_path or get_bench_path())
+	apps_path = os.path.realpath(settings.apps_path or os.path.join(bench_path, "apps"))
+	target_app_name = settings.target_app_name or "ai_assistant"
+	target_app_path = os.path.realpath(os.path.join(apps_path, target_app_name))
+	allowed_project_path = os.path.realpath(settings.allowed_project_path or target_app_path)
+
+	if not _is_within(target_app_path, allowed_project_path):
+		frappe.throw(
+			f"Target app path '{target_app_path}' is outside the allowed project path "
+			f"'{allowed_project_path}'. Update AI Factory Settings before running Claude Code."
+		)
+
+	if not os.path.isdir(target_app_path):
+		frappe.throw(f"Target app path does not exist: {target_app_path}")
+
+	return {
+		"bench_path": bench_path,
+		"apps_path": apps_path,
+		"target_app_name": target_app_name,
+		"target_app_path": target_app_path,
+		"allowed_project_path": allowed_project_path,
+	}
+
+
+def get_target_app_path(settings=None):
+	"""Convenience accessor for just the target app path."""
+	return get_target_paths(settings)["target_app_path"]
+
+
+# Apps that must never become an AI Factory execution target, regardless of
+# what a CEO Command's project_app is set to — Claude's own prompt already
+# says "do not modify frappe, erpnext, or other apps"; this enforces the same
+# rule at the path-resolution layer too (defense in depth, not a new policy).
+CORE_APPS_NEVER_TARGETABLE = {"frappe", "erpnext", "ai_factory"}
+
+
+def get_target_paths_for_app(app_name, settings=None):
+	"""Like get_target_paths(), but resolves the target app path from an
+	explicit app_name (an AI Command's project_app) instead of always reading
+	the global AI Factory Settings.target_app_name — so a command's Claude
+	Code run / file capture actually operates on the app the CEO picked for
+	THAT command (including one just created via "+ Create New App"), not
+	always whichever app is configured centrally. Falls back to
+	get_target_paths(settings) when app_name is falsy, so every call site with
+	no command-specific app (or an old AI Command from before project_app
+	existed) keeps its exact previous behavior."""
+	if not app_name:
+		return get_target_paths(settings)
+
+	settings = settings or get_settings()
+
+	if app_name in CORE_APPS_NEVER_TARGETABLE:
+		frappe.throw(f"'{app_name}' cannot be used as an AI Factory target app.")
+
+	bench_path = os.path.realpath(settings.bench_path or get_bench_path())
+	apps_path = os.path.realpath(settings.apps_path or os.path.join(bench_path, "apps"))
+	target_app_path = os.path.realpath(os.path.join(apps_path, app_name))
+
+	if not _is_within(target_app_path, apps_path):
+		frappe.throw(f"Target app path '{target_app_path}' is outside the bench apps directory.")
+
+	if not os.path.isdir(target_app_path):
+		frappe.throw(f"Target app path does not exist: {target_app_path}")
+
+	return {
+		"bench_path": bench_path,
+		"apps_path": apps_path,
+		"target_app_name": app_name,
+		"target_app_path": target_app_path,
+		"allowed_project_path": target_app_path,
+	}
+
+
+def ensure_path_is_safe(path):
+	"""Throw unless `path` exists and sits inside the configured allowed_project_path."""
+	settings = get_settings()
+	allowed = os.path.realpath(settings.allowed_project_path or get_target_app_path(settings))
+	real_path = os.path.realpath(path)
+
+	if not _is_within(real_path, allowed):
+		frappe.throw(f"Path '{real_path}' is outside the allowed project path '{allowed}'")
+
+	if not os.path.isdir(real_path):
+		frappe.throw(f"Path does not exist: {real_path}")
+
+	return real_path
+
+
+def _command_executable(command):
+	"""First token of a command string/argv list — logging only, never used
+	for the actual safety match (that still scans the whole command text)."""
+	if isinstance(command, (list, tuple)):
+		return str(command[0]) if command else "(empty)"
+	try:
+		parts = shlex.split(command or "")
+	except ValueError:
+		parts = (command or "").split()
+	return parts[0] if parts else "(empty)"
+
+
+def _find_blocked_pattern(command_text):
+	"""Pure lookup: return the first blocked pattern found in command_text, or
+	None. No throwing, no logging — safe to use for self-tests/introspection
+	(see the "Safety blocks enabled" check in _compute_mvp_readiness) without
+	tripping frappe.throw's side effect of queuing a user-facing message even
+	when the caller catches the resulting exception."""
+	lowered = (command_text or "").lower()
+	for pattern in BLOCKED_COMMAND_PATTERNS:
+		if pattern in lowered:
+			return pattern
+	return None
+
+
+def validate_safe_command(command):
+	"""Reject empty or dangerous commands (Security Rules 3 & 4).
+
+	`command` must be the literal command string or argv list about to be
+	handed to subprocess.run/Popen (e.g. AI Factory Settings.test_command, or
+	[claude_cmd, ...]) — the thing that will actually execute. Never call this
+	on free-text CEO input, the AI CTO plan, prompt templates, markdown/audit
+	reports, or log output: those legitimately quote these same blocked
+	phrases (e.g. the plan's own "Safety Rules" section) and would otherwise
+	false-positive block every run without ever running a shell command.
+	"""
+	command_text = " ".join(str(part) for part in command) if isinstance(command, (list, tuple)) else (command or "")
+	executable = _command_executable(command)
+
+	if not command_text.strip():
+		_safety_logger.warning("Command blocked | executable=%s reason=empty-command", executable)
+		frappe.throw("Command text cannot be empty")
+
+	matched = _find_blocked_pattern(command_text)
+	if matched:
+		_safety_logger.warning("Command blocked | executable=%s rule=%r command=%r", executable, matched, command_text)
+		frappe.throw(f"Command blocked by AI Factory safety rules (matched: '{matched}')")
+
+	_safety_logger.info("Command validated | executable=%s command=%r", executable, command_text)
+	return True
+
+
+def run_process(command_args, cwd, timeout_seconds, input_text=None):
+	"""Run an argv list (never shell=True) and capture output. Never raises for
+	normal failures/timeouts — callers inspect the returned dict. input_text,
+	if given, is written to the child's stdin and closed (used only for
+	ensure_project_app's non-interactive `bench new-app` call below) — every
+	other caller omits it and the child just inherits the parent's stdin
+	exactly as before."""
+	if not os.path.isdir(cwd):
+		frappe.throw(f"Working directory does not exist: {cwd}")
+
+	try:
+		completed = subprocess.run(
+			command_args,
+			cwd=cwd,
+			input=input_text,
+			capture_output=True,
+			text=True,
+			timeout=timeout_seconds,
+			shell=False,
+		)
+		return {
+			"returncode": completed.returncode,
+			"stdout": completed.stdout or "",
+			"stderr": completed.stderr or "",
+			"timed_out": False,
+		}
+	except subprocess.TimeoutExpired as e:
+		return {
+			"returncode": None,
+			"stdout": e.stdout or "",
+			"stderr": e.stderr or "",
+			"timed_out": True,
+		}
+	except FileNotFoundError as e:
+		return {
+			"returncode": -1,
+			"stdout": "",
+			"stderr": f"Command not found: {e}",
+			"timed_out": False,
+		}
+
+
+def trim_log(text, max_chars=None):
+	"""Cap log text at AI Factory Settings.max_log_chars to keep Long Text fields sane."""
+	if max_chars is None:
+		max_chars = cint(get_settings().max_log_chars) or 50000
+
+	if text and len(text) > max_chars:
+		removed = len(text) - max_chars
+		return text[:max_chars] + f"\n\n... [truncated, {removed} more characters]"
+	return text or ""
+
+
+def run_safe_process(command_args, cwd, timeout_seconds, step_name, ai_command):
+	"""Run a command to completion (no live streaming), trim + log its captured
+	output to the given step, return the raw result. Still used for quick, one-shot
+	commands (git status/diff, `which`) — long-running steps use stream_process."""
+	result = run_process(command_args, cwd=cwd, timeout_seconds=timeout_seconds)
+
+	output = trim_log((result.get("stdout") or "").strip())
+	error_output = trim_log((result.get("stderr") or "").strip())
+	log_message = output or "(no stdout)"
+	if error_output:
+		log_message += f"\n\n[stderr]\n{error_output}"
+	append_log(ai_command, step_name, log_message)
+
+	return result
+
+
+def get_git_status(target_path):
+	"""Run the configured git_status_command inside target_path. Never mutates the repo."""
+	settings = get_settings()
+	command_text = (settings.git_status_command or "git status --short").strip()
+	validate_safe_command(command_text)
+
+	result = run_process(
+		shlex.split(command_text), cwd=target_path, timeout_seconds=cint(settings.command_timeout_seconds) or 900
+	)
+	output = (result.get("stdout") or "").strip()
+	if result.get("stderr"):
+		output = f"{output}\n\n[stderr]\n{result['stderr'].strip()}".strip()
+	return trim_log(output, cint(settings.max_log_chars) or 50000)
+
+
+def get_git_diff_summary(target_path):
+	"""Run the configured git_diff_command inside target_path. Never mutates the repo."""
+	settings = get_settings()
+	command_text = (settings.git_diff_command or "git diff --stat").strip()
+	validate_safe_command(command_text)
+
+	result = run_process(
+		shlex.split(command_text), cwd=target_path, timeout_seconds=cint(settings.command_timeout_seconds) or 900
+	)
+	output = (result.get("stdout") or "").strip()
+	if result.get("stderr"):
+		output = f"{output}\n\n[stderr]\n{result['stderr'].strip()}".strip()
+	return trim_log(output, cint(settings.max_log_chars) or 50000)
+
+
+# ---------------------------------------------------------------------------
+# 15.0.5: New App Onboarding — Command Center "+ Create New App"
+# ---------------------------------------------------------------------------
+
+PROJECT_APP_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+
+# frappe.utils.boilerplate._get_user_inputs() prompts interactively (App
+# Title/Description/Publisher/Email/License/GitHub-workflow) — with no TTY
+# attached to a background worker or web request, those prompts would abort
+# on the first EOF. These are canned, non-secret defaults fed on stdin, in
+# the exact order/count that function currently prompts in, so `bench
+# new-app` can complete unattended. A blank line accepts that prompt's own
+# default (App Title, App License, GitHub Workflow); the rest need real text.
+NEW_APP_BOILERPLATE_ANSWERS = (
+	"\n"  # App Title -> accept the title bench derives from the app name
+	"Created by the AI Factory Runtime.\n"  # App Description
+	"AI Factory\n"  # App Publisher
+	"ai-factory@example.com\n"  # App Email
+	"\n"  # App License -> accept default (mit)
+	"\n"  # Create GitHub Workflow action for unittests -> accept default (No)
+)
+
+
+def validate_project_app_name(app_name):
+	"""Validate a user-supplied new-app name (Command Center's "+ Create New
+	App" field): required, lowercase snake_case, starts with a letter, only
+	letters/digits/underscores. Raises a short, friendly, user-facing error —
+	never a raw regex/traceback — on anything else."""
+	app_name = (app_name or "").strip()
+
+	if not app_name:
+		frappe.throw("New App Name is required.")
+
+	if not PROJECT_APP_NAME_PATTERN.match(app_name):
+		frappe.throw(
+			"New App Name must be lowercase snake_case: start with a letter, and use only "
+			"lowercase letters, numbers, and underscores (e.g. my_custom_app)."
+		)
+
+	return app_name
+
+
+def _upsert_project_app_registry(app_name, app_path, created_by_ai_factory):
+	"""Create/update the AI Factory Project App registry record for app_name.
+	A no-op if the registry doctype isn't installed — the app check/create
+	flow itself never depends on this record existing."""
+	if not frappe.db.exists("DocType", "AI Factory Project App"):
+		return None
+
+	def _write():
+		if frappe.db.exists("AI Factory Project App", app_name):
+			doc = frappe.get_doc("AI Factory Project App", app_name)
+		else:
+			doc = frappe.new_doc("AI Factory Project App")
+			doc.app_name = app_name
+			doc.created_by_ai_factory = 1 if created_by_ai_factory else 0
+
+		doc.app_path = app_path
+		doc.runtime_enabled = 1
+		doc.last_checked_at = now_datetime()
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+		return doc.name
+
+	return run_with_deadlock_retry(_write)
+
+
+def ensure_project_app(app_name):
+	"""Resolve app_name (an AI Command's project_app) to a usable AI Factory
+	target app: reuse it if a directory for it already exists under the
+	configured apps_path, otherwise create it with a single controlled `bench
+	new-app <app_name>` call (argv list, never shell=True — Security Rules 3 &
+	4, exactly like every other runtime subprocess). Never overwrites an
+	existing app, never deletes anything, and only ever runs that one
+	sanctioned bench subcommand. Upserts the AI Factory Project App registry
+	either way and returns a dict describing the outcome; callers are
+	responsible for their own audit-log entry once they have an ai_command to
+	attach it to (see api.create_ai_command)."""
+	app_name = validate_project_app_name(app_name)
+
+	if app_name in CORE_APPS_NEVER_TARGETABLE:
+		frappe.throw(f"'{app_name}' is a reserved app name and cannot be used as an AI Factory project app.")
+
+	settings = get_settings()
+	bench_path = os.path.realpath(settings.bench_path or get_bench_path())
+	apps_path = os.path.realpath(settings.apps_path or os.path.join(bench_path, "apps"))
+	app_path = os.path.join(apps_path, app_name)
+
+	already_existed = os.path.isdir(app_path)
+	created = False
+
+	if already_existed:
+		message = f"App '{app_name}' already exists. Using existing app."
+	else:
+		command_args = ["bench", "new-app", app_name]
+		validate_safe_command(command_args)
+
+		timeout_seconds = cint(settings.command_timeout_seconds) or 900
+		result = run_process(command_args, cwd=bench_path, timeout_seconds=timeout_seconds, input_text=NEW_APP_BOILERPLATE_ANSWERS)
+
+		if result.get("timed_out"):
+			frappe.throw(f"Creating app '{app_name}' timed out. Check the bench manually before retrying.")
+
+		if result.get("returncode") != 0 or not os.path.isdir(app_path):
+			error_output = ((result.get("stderr") or "") + "\n" + (result.get("stdout") or "")).strip()
+			frappe.log_error(title="AI Factory New App Failed", message=error_output[:4000])
+			frappe.throw(f"Could not create app '{app_name}'. See server logs for details.")
+
+		created = True
+		message = f"App '{app_name}' created."
+
+	_upsert_project_app_registry(app_name, app_path, created_by_ai_factory=created)
+
+	return {
+		"app_name": app_name,
+		"app_path": app_path,
+		"created": created,
+		"already_existed": already_existed,
+		"message": message,
+	}
+
+
+def publish_update(ai_command):
+	"""Push the latest dashboard snapshot for ai_command over realtime."""
+	data = get_dashboard_data(ai_command)
+	frappe.publish_realtime("ai_factory_update", data)
+	return data
+
+
+def _safe_generate_audit_report(ai_command):
+	"""15.0.17: generate (or refresh) the runtime audit report at every
+	execution finish line — success, failure, or cancel — instead of only on
+	an explicit "Generate Audit Report" click. Wrapped so a report-generation
+	problem can never itself break (or re-fail) an otherwise-already-finished
+	execution; generate_runtime_audit_report is still directly callable on
+	its own for an on-demand refresh."""
+	try:
+		generate_runtime_audit_report(ai_command)
+	except Exception:
+		frappe.log_error(title="AI Factory Auto Audit Report Failed", message=traceback.format_exc()[:4000])
+
+
+def create_audit_log(ai_command, event_type, event_message, event_details=None, step_name=None, status=None):
+	"""Record one entry in the AI Runtime Audit Log timeline. Never raises —
+	audit logging must never be able to break the pipeline it's observing.
+
+	Skips the insert if a row already representing the same state — same
+	command/step/status (plus event_type/event_message to avoid conflating two
+	genuinely different events that happen to share a step+status) — was
+	logged within AUDIT_LOG_DEDUP_WINDOW_SECONDS, and instead refreshes that
+	row's event_details in place — callers like update_step() can legitimately
+	fire the same transition twice in quick succession (e.g. a caller retried
+	after a transient DB error, or two near-simultaneous dashboard polls raced
+	the same write), and that should update the existing timeline row rather
+	than insert a second identical one. The row's original timestamp is left
+	untouched so it keeps its original position in the chronological display."""
+	try:
+		event_message = (event_message or "")[:140]
+
+		duplicate = frappe.get_all(
+			"AI Runtime Audit Log",
+			filters={
+				"ai_command": ai_command,
+				"event_type": event_type,
+				"event_message": event_message,
+				"step_name": step_name,
+				"status": status,
+				"timestamp": [">=", now_datetime() - timedelta(seconds=AUDIT_LOG_DEDUP_WINDOW_SECONDS)],
+			},
+			fields=["name", "event_details"],
+			limit=1,
+		)
+		if duplicate:
+			if event_details and event_details != duplicate[0].event_details:
+
+				def _update_existing():
+					frappe.db.set_value("AI Runtime Audit Log", duplicate[0].name, "event_details", event_details)
+					frappe.db.commit()
+
+				run_with_deadlock_retry(_update_existing)
+			return duplicate[0].name
+
+		def _insert():
+			doc = frappe.new_doc("AI Runtime Audit Log")
+			doc.ai_command = ai_command
+			doc.event_type = event_type
+			doc.event_message = event_message
+			doc.event_details = event_details
+			doc.actor = frappe.session.user
+			doc.timestamp = now_datetime()
+			doc.step_name = step_name
+			doc.status = status
+			doc.insert(ignore_permissions=True)
+			frappe.db.commit()
+			return doc.name
+
+		return run_with_deadlock_retry(_insert)
+	except Exception:
+		frappe.log_error(title="AI Factory Audit Log Failed", message=traceback.format_exc()[:4000])
+		return None
+
+
+def update_step(
+	ai_command, step_name, status=None, progress=None, message=None, append_log=True, exit_code=None, error_summary=None
+):
+	"""Update an AI Execution Step's status/progress/message, optionally appending
+	a timestamped line to its log_output, then publish a realtime update.
+
+	Also maintains duration_seconds (from started_at to completed_at/now), is_live
+	(cleared on any terminal status), has_error (set when status=Failed), exit_code,
+	and error_summary. Creates a Step Started/Completed/Failed audit log entry
+	whenever status actually transitions to one of those three values.
+	"""
+	def _write():
+		matches = frappe.get_all(
+			"AI Execution Step",
+			filters={"ai_command": ai_command, "step_name": step_name},
+			fields=["name"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if not matches:
+			frappe.throw(f"No AI Execution Step found for step_name={step_name} under {ai_command}")
+
+		step_doc = frappe.get_doc("AI Execution Step", matches[0].name)
+		previous_status = step_doc.status
+
+		if status:
+			step_doc.status = status
+			if status == "Running" and not step_doc.started_at:
+				step_doc.started_at = now_datetime()
+			if status in ("Completed", "Failed", "Skipped"):
+				step_doc.completed_at = now_datetime()
+				step_doc.is_live = 0
+			if status == "Failed":
+				step_doc.has_error = 1
+			elif status == "Completed":
+				# A later successful retry should clear a stale error flag from an
+				# earlier failed attempt of this same step.
+				step_doc.has_error = 0
+
+		if progress is not None:
+			step_doc.progress = cint(progress)
+
+		if exit_code is not None:
+			step_doc.exit_code = cint(exit_code)
+
+		if error_summary is not None:
+			step_doc.error_summary = error_summary[:140] if error_summary else error_summary
+
+		if message is not None:
+			step_doc.current_message = message
+			if append_log:
+				timestamp = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
+				log_line = f"[{timestamp}] {message}"
+				step_doc.log_output = f"{step_doc.log_output}\n{log_line}" if step_doc.log_output else log_line
+
+		if step_doc.started_at:
+			end = step_doc.completed_at or now_datetime()
+			step_doc.duration_seconds = max(int((get_datetime(end) - get_datetime(step_doc.started_at)).total_seconds()), 0)
+
+		step_doc.save(ignore_permissions=True)
+		frappe.db.commit()
+		return step_doc.name, previous_status
+
+	# Retried as one unit: on a deadlock the transaction never committed, so a
+	# fresh fetch + the same mutations + save is safe to redo from scratch.
+	step_doc_name, previous_status = run_with_deadlock_retry(_write)
+
+	if status and status != previous_status and status in ("Running", "Completed", "Failed"):
+		event_type = {"Running": "Step Started", "Completed": "Step Completed", "Failed": "Step Failed"}[status]
+		create_audit_log(ai_command, event_type, f"{step_name}: {status}", step_name=step_name, status=status)
+
+	publish_update(ai_command)
+
+	return step_doc_name
+
+
+def append_log(ai_command, step_name, message):
+	"""Append a raw log line to a step without necessarily changing its status."""
+	return update_step(ai_command, step_name, message=message, append_log=True)
+
+
+def append_live_log(ai_command, step_name, line, progress=None):
+	"""Append one or more already-produced log lines to a step during streaming.
+
+	Lighter than update_step: a single fetch/save/publish cycle that also bumps
+	log_line_count, last_log_at, and is_live=1, optionally setting progress in the
+	same write. The caller (stream_process) controls batching/frequency so we don't
+	flood realtime with one event per process output line.
+	"""
+	def _write():
+		matches = frappe.get_all(
+			"AI Execution Step",
+			filters={"ai_command": ai_command, "step_name": step_name},
+			fields=["name"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if not matches:
+			return None
+
+		step_doc = frappe.get_doc("AI Execution Step", matches[0].name)
+		max_chars = cint(frappe.db.get_single_value("AI Factory Settings", "max_log_chars")) or 50000
+
+		new_lines = (line or "").split("\n")
+		appended = "\n".join(new_lines)
+
+		step_doc.log_output = trim_log(f"{step_doc.log_output}\n{appended}" if step_doc.log_output else appended, max_chars)
+		step_doc.log_line_count = cint(step_doc.log_line_count) + len(new_lines)
+		step_doc.last_log_at = now_datetime()
+		step_doc.is_live = 1
+		if progress is not None:
+			step_doc.progress = cint(progress)
+
+		step_doc.save(ignore_permissions=True)
+		frappe.db.commit()
+		return step_doc.name
+
+	# Called very frequently while a subprocess streams output — the most
+	# likely place to collide with a concurrent write to the same step/command.
+	step_doc_name = run_with_deadlock_retry(_write)
+	if not step_doc_name:
+		return None
+
+	publish_update(ai_command)
+
+	return step_doc_name
+
+
+def update_step_duration(ai_command, step_name):
+	"""Recompute and save duration_seconds for a step from started_at/completed_at (or now)."""
+	matches = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command, "step_name": step_name},
+		fields=["name"],
+		order_by="creation desc",
+		limit=1,
+	)
+	if not matches:
+		return None
+
+	def _write():
+		step_doc = frappe.get_doc("AI Execution Step", matches[0].name)
+		if step_doc.started_at:
+			end = step_doc.completed_at or now_datetime()
+			step_doc.duration_seconds = max(int((get_datetime(end) - get_datetime(step_doc.started_at)).total_seconds()), 0)
+			step_doc.save(ignore_permissions=True)
+			frappe.db.commit()
+		return step_doc.name
+
+	return run_with_deadlock_retry(_write)
+
+
+def set_command_status(ai_command, status):
+	"""Set AI Command.status directly and publish the update."""
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.status = status
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+		return command.name
+
+	name = run_with_deadlock_retry(_write)
+	publish_update(ai_command)
+	return name
+
+
+def safe_update_command(ai_command, values):
+	"""Update multiple fields on AI Command in one save (ignore_permissions), commit, and publish."""
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		for fieldname, value in (values or {}).items():
+			command.set(fieldname, value)
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+		return command.name
+
+	name = run_with_deadlock_retry(_write)
+	publish_update(ai_command)
+	return name
+
+
+def append_command_result(ai_command, fieldname, text):
+	"""Append a timestamped entry to a Long Text result field on AI Command
+	(files_changed, git_diff_summary, test_result, build_result, migrate_result)."""
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		timestamp = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
+		entry = f"[{timestamp}]\n{text if text is not None else '(empty)'}"
+		existing = command.get(fieldname) or ""
+		command.set(fieldname, f"{existing}\n\n{entry}".strip() if existing else entry)
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+		return command.name
+
+	name = run_with_deadlock_retry(_write)
+	publish_update(ai_command)
+	return name
+
+
+def _short(text, limit=800):
+	if not text:
+		return "(not run)"
+	text = text.strip()
+	return text if len(text) <= limit else text[:limit] + "\n... [see full log in step output]"
+
+
+# ---------------------------------------------------------------------------
+# Wave 5: execution locking + cancellation
+# ---------------------------------------------------------------------------
+
+
+EXECUTION_BUSY_MESSAGE = "Another AI Factory execution is currently running. Please wait or cancel the running execution."
+RUNTIME_LOCK_ACTIVE_MESSAGE = "Execution could not start because the runtime lock is active. Please wait or cancel the running execution."
+
+
+def check_execution_lock(ai_command=None):
+	"""Return (allowed: bool, message: str|None). Never allows two runtime
+	executions to update the same command — if ai_command itself already has
+	is_running=1, that's blocked outright regardless of allow_parallel_executions
+	(two background jobs writing the same AI Command row concurrently is a
+	direct route to lost updates and DB deadlocks). Beyond that: if
+	allow_parallel_executions=0, blocks whenever any OTHER AI Command has
+	is_running=1; if enabled, allows up to max_parallel_executions concurrent
+	runs across different commands."""
+	settings = get_settings()
+	running = frappe.get_all("AI Command", filters={"is_running": 1}, fields=["name"])
+
+	if ai_command and any(r.name == ai_command for r in running):
+		return False, EXECUTION_BUSY_MESSAGE
+
+	other_running = [r.name for r in running if r.name != ai_command]
+
+	if not cint(settings.allow_parallel_executions):
+		if other_running:
+			return False, EXECUTION_BUSY_MESSAGE
+		return True, None
+
+	max_parallel = cint(settings.max_parallel_executions) or 1
+	if len(other_running) >= max_parallel:
+		return False, f"Maximum parallel executions ({max_parallel}) reached."
+	return True, None
+
+
+def set_execution_lock(ai_command, is_running):
+	"""Acquire/release the is_running lock for ai_command. Releasing also clears
+	cancel_requested so a later fresh run on the same command doesn't inherit a
+	stale cancel flag."""
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.is_running = 1 if is_running else 0
+		if not is_running:
+			command.cancel_requested = 0
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+		return command.name
+
+	return run_with_deadlock_retry(_write)
+
+
+def should_cancel(ai_command):
+	"""True if the user has requested cancellation for this command."""
+	return bool(frappe.db.get_value("AI Command", ai_command, "cancel_requested"))
+
+
+def stop_if_cancel_requested(ai_command, step_name):
+	"""Cooperative cancellation checkpoint, called between pipeline stages (never
+	mid-subprocess — a running Claude/Test/Build/Migrate call is always allowed to
+	finish naturally). If cancellation was requested, mark the next step Skipped
+	(it never started), finalize the command as cancelled, release the execution
+	lock, and return True so the caller stops immediately."""
+	if not should_cancel(ai_command):
+		return False
+
+	update_step(ai_command, step_name, status="Skipped", progress=0, message="Skipped — execution cancelled by user")
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.status = "Failed"
+		command.is_running = 0
+		command.cancel_requested = 0
+		command.completed_at = now_datetime()
+		command.final_result = f"Execution cancelled by user before {step_name} could start."
+		command.requires_manual_review = 1
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	update_step(ai_command, STEP_NAMES["result"], status="Failed", progress=100, message="Execution cancelled by user")
+
+	create_audit_log(ai_command, "Execution Cancelled", f"Execution stopped before {step_name} started", step_name=step_name)
+
+	publish_update(ai_command)
+	_safe_generate_audit_report(ai_command)
+
+	return True
+
+
+# ---------------------------------------------------------------------------
+# Wave 5: error summary + readiness + audit report helpers
+# ---------------------------------------------------------------------------
+
+
+def get_failed_step(ai_command):
+	"""Return AI Command.failed_step if set, else the most recently Failed step's name."""
+	failed_step = frappe.db.get_value("AI Command", ai_command, "failed_step")
+	if failed_step:
+		return failed_step
+
+	failed = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command, "status": "Failed"},
+		fields=["step_name"],
+		order_by="modified desc",
+		limit=1,
+	)
+	return failed[0].step_name if failed else None
+
+
+def summarize_errors(ai_command):
+	"""Return a concise dict describing the most relevant failure for this command:
+	failed step, cause, suggested fix, and whether retry is allowed. None if the
+	command hasn't failed."""
+	failed_step_name = get_failed_step(ai_command)
+	if not failed_step_name:
+		return None
+
+	step_matches = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command, "step_name": failed_step_name},
+		fields=["name", "error_summary", "current_message", "exit_code", "retry_count", "can_retry"],
+		order_by="creation desc",
+		limit=1,
+	)
+	step = step_matches[0] if step_matches else frappe._dict()
+
+	cause = step.get("error_summary") or step.get("current_message") or "Unknown error"
+	suggested_fix = ERROR_SUGGESTIONS.get(failed_step_name, "Review the step log output for details.")
+
+	settings = get_settings()
+	retryable = failed_step_name in (
+		STEP_NAMES["preflight"],
+		STEP_NAMES["claude"],
+		STEP_NAMES["file_capture"],
+		STEP_NAMES["test"],
+		STEP_NAMES["build"],
+		STEP_NAMES["migrate"],
+	)
+	retry_allowed = bool(cint(settings.allow_retry_failed_step)) and retryable and bool(step.get("can_retry", 1))
+
+	return {
+		"failed_step": failed_step_name,
+		"cause": cause,
+		"suggested_fix": suggested_fix,
+		"retry_allowed": retry_allowed,
+		"exit_code": step.get("exit_code"),
+		"retry_count": cint(step.get("retry_count")),
+	}
+
+
+def _compute_mvp_readiness():
+	"""Static/lightweight readiness checklist. Never actually runs the pipeline —
+	only verifies the prerequisites each stage needs to have a chance of working,
+	so this stays a fast, side-effect-free button click."""
+	settings = get_settings()
+	bench_path = settings.get("bench_path") or get_bench_path()
+
+	system_checks = []
+	execution_checks = []
+
+	def add(bucket, label, ok, message):
+		bucket.append({"label": label, "ok": bool(ok), "message": message})
+
+	add(system_checks, "AI Factory Settings exists", True, "Settings singleton is available")
+
+	bench_ok = bool(bench_path) and os.path.isdir(bench_path)
+	add(system_checks, "Bench path valid", bench_ok, bench_path or "Not configured")
+
+	target_ok = False
+	target_path = None
+	try:
+		target_path = get_target_app_path(settings)
+		target_ok = os.path.isdir(target_path)
+	except Exception as e:
+		target_path = str(e)
+	add(system_checks, "Target app path valid", target_ok, target_path or "Not configured")
+
+	claude_binary = settings.get("claude_code_command") or "claude"
+	claude_which = run_process(["which", claude_binary], cwd=bench_path, timeout_seconds=15)
+	claude_ok = claude_which.get("returncode") == 0
+	add(system_checks, "Claude CLI available", claude_ok, claude_binary)
+
+	bench_which = run_process(["which", "bench"], cwd=bench_path, timeout_seconds=15)
+	bench_cmd_ok = bench_which.get("returncode") == 0
+	add(system_checks, "Bench command available", bench_cmd_ok, "bench")
+
+	site_name = settings.get("site_name") or detect_site_name()
+	add(system_checks, "Site name configured/detected", bool(site_name), site_name or "Not detected")
+
+	realtime_ok = bool(frappe.conf.get("redis_socketio") or frappe.conf.get("socketio_port"))
+	add(
+		system_checks,
+		"Realtime dashboard available",
+		realtime_ok,
+		"redis_socketio configured" if realtime_ok else "socketio config not found",
+	)
+
+	add(system_checks, "Test command configured", bool(settings.get("test_command")), settings.get("test_command") or "Not configured")
+
+	# Pure introspection — _find_blocked_pattern never throws/logs, so this
+	# never triggers a real safety block or leaks a message to the caller of
+	# "Check MVP Readiness" (validate_safe_command's frappe.throw queues a
+	# user-facing message the moment it's called, even if the exception is
+	# then caught — so it must never be exercised just to self-test here).
+	safety_ok = _find_blocked_pattern("rm -rf test") == "rm -rf"
+	add(system_checks, "Safety blocks enabled", safety_ok, f"{len(BLOCKED_COMMAND_PATTERNS)} blocked patterns active")
+
+	add(
+		system_checks,
+		"Parallel execution lock active",
+		True,
+		"Single execution enforced"
+		if not cint(settings.allow_parallel_executions)
+		else f"Up to {cint(settings.max_parallel_executions) or 1} parallel",
+	)
+
+	add(execution_checks, "Can create AI Command", frappe.db.exists("DocType", "AI Command"), "AI Command doctype available")
+	add(
+		execution_checks,
+		"Can generate AI CTO Plan",
+		bool(settings.get("target_app_name")) and bool(settings.get("test_command")),
+		"Settings sufficient to draft a plan",
+	)
+	add(execution_checks, "Can run preflight", claude_ok and bench_cmd_ok, "Claude CLI + bench both resolve")
+
+	step_meta = frappe.get_meta("AI Execution Step")
+	step_fields_ok = all(step_meta.has_field(f) for f in ("is_live", "log_line_count", "last_log_at"))
+	add(execution_checks, "Can stream logs", step_fields_ok, "Streaming fields present on AI Execution Step")
+
+	git_ok = bool(target_path) and os.path.isdir(os.path.join(target_path, ".git"))
+	add(execution_checks, "Can capture file changes", git_ok, ".git found in target app path" if git_ok else "Target app path is not a git repo")
+
+	add(execution_checks, "Can run tests", bool(settings.get("test_command")), settings.get("test_command") or "Not configured")
+	add(
+		execution_checks,
+		"Can generate frontend checklist",
+		frappe.db.exists("DocType", "AI Frontend Validation Item"),
+		"AI Frontend Validation Item doctype available",
+	)
+	add(
+		execution_checks,
+		"Can mark frontend validation",
+		frappe.db.exists("DocType", "AI Frontend Validation Item"),
+		"AI Frontend Validation Item doctype available",
+	)
+	add(
+		execution_checks,
+		"Can record audit logs",
+		frappe.db.exists("DocType", "AI Runtime Audit Log"),
+		"AI Runtime Audit Log doctype available",
+	)
+
+	all_checks = system_checks + execution_checks
+	score = round(100 * sum(1 for c in all_checks if c["ok"]) / len(all_checks), 1) if all_checks else 0
+
+	return {"system_checks": system_checks, "execution_checks": execution_checks, "readiness_score": score}
+
+
+def calculate_readiness_score(ai_command):
+	"""Compute the current MVP readiness score and save it onto AI Command.readiness_score."""
+	result = _compute_mvp_readiness()
+
+	def _write():
+		frappe.db.set_value("AI Command", ai_command, "readiness_score", result["readiness_score"])
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+	return result["readiness_score"]
+
+
+def create_default_validation_items(ai_command):
+	"""Create the standard (15.0.16: 5-item) checklist as AI Frontend Validation
+	Item records. Idempotent — clears prior items for this command first so
+	regenerating the plan doesn't duplicate the checklist. Always exactly
+	DEFAULT_VALIDATION_ITEMS — no plan-derived extras — so the checklist stays
+	at its fixed, capped length."""
+	frappe.db.delete("AI Frontend Validation Item", {"ai_command": ai_command})
+
+	items = list(DEFAULT_VALIDATION_ITEMS)
+
+	for idx, item in enumerate(items, start=1):
+		doc = frappe.new_doc("AI Frontend Validation Item")
+		doc.ai_command = ai_command
+		doc.sequence = idx
+		doc.item_title = item["item_title"]
+		doc.item_description = item.get("item_description")
+		doc.insert(ignore_permissions=True)
+
+	frappe.db.commit()
+	return len(items)
+
+
+def _recalculate_frontend_validation_status(ai_command):
+	"""Recompute AI Command.frontend_validation_status from its checklist items:
+	any Failed -> Failed; else any Blocked -> Blocked; else any Passed/Skipped ->
+	In Progress; else Not Started.
+
+	15.0.16: this never reaches "Passed" on its own, even once every item is
+	checked off — the final status only becomes Passed when a human explicitly
+	clicks "Mark Frontend Passed" (mark_frontend_validation), never as a side
+	effect of finishing the checklist."""
+	items = frappe.get_all("AI Frontend Validation Item", filters={"ai_command": ai_command}, fields=["status"])
+	statuses = [i.status for i in items]
+
+	if not statuses:
+		new_status = "Not Started"
+	elif any(s == "Failed" for s in statuses):
+		new_status = "Failed"
+	elif any(s == "Blocked" for s in statuses):
+		new_status = "Blocked"
+	elif any(s in ("Passed", "Skipped") for s in statuses):
+		new_status = "In Progress"
+	else:
+		new_status = "Not Started"
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.frontend_validation_status = new_status
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	_update_final_result_message_for_validation(ai_command, new_status)
+
+	return new_status
+
+
+def _update_final_result_message_for_validation(ai_command, status):
+	message = FRONTEND_STATUS_MESSAGES.get(status)
+	if not message:
+		return
+	update_step(ai_command, STEP_NAMES["result"], message=message, append_log=True)
+
+
+def update_command_runtime_health(ai_command, status, message):
+	"""Save the latest runtime health snapshot onto the AI Command record. Called
+	on every dashboard poll (via get_runtime_health) whenever the snapshot
+	changes, so it's a frequent point of contention with the runtime engine
+	writing the same row — retried the same way as every other AI Command write."""
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.runtime_health_status = status
+		command.last_runtime_message = (message or "")[:140]
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+		return command.name
+
+	return run_with_deadlock_retry(_write)
+
+
+def summarize_step_logs(ai_command):
+	"""Return a compact per-step summary: status, line count, last log line, duration."""
+	steps = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command},
+		fields=["step_name", "status", "log_line_count", "duration_seconds", "is_live", "has_error", "log_output"],
+		order_by="creation asc",
+	)
+	summary = []
+	for s in steps:
+		last_line = ""
+		if s.log_output:
+			lines = [l for l in s.log_output.splitlines() if l.strip()]
+			last_line = lines[-1] if lines else ""
+		summary.append(
+			{
+				"step_name": s.step_name,
+				"status": s.status,
+				"log_line_count": cint(s.log_line_count),
+				"duration_seconds": cint(s.duration_seconds),
+				"is_live": cint(s.is_live),
+				"has_error": cint(s.has_error),
+				"last_log_line": last_line,
+			}
+		)
+	return summary
+
+
+def _looks_like_unsupported_flag(result):
+	combined = f"{result.get('stdout') or ''} {result.get('stderr') or ''}".lower()
+	if result.get("returncode") in (0, None):
+		return False
+	markers = ("unknown option", "unrecognized", "--print", "unknown argument")
+	return any(marker in combined for marker in markers)
+
+
+def _handle_failure(ai_command, step_name, error_message):
+	frappe.log_error(title="AI Factory Pipeline Failed", message=error_message[:4000])
+
+	update_step(ai_command, step_name, status="Failed", message=error_message[:1900], error_summary=error_message[:140])
+	update_step(
+		ai_command,
+		STEP_NAMES["result"],
+		status="Failed",
+		progress=100,
+		message="Execution failed — see step logs for details",
+	)
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.status = "Failed"
+		command.completed_at = now_datetime()
+		command.final_result = f"Failed at step: {step_name}\n\n{error_message}"
+		command.failed_step = step_name
+		command.error_summary = error_message[:1900]
+		command.requires_manual_review = 1
+		command.is_running = 0
+		command.cancel_requested = 0
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	# This is the pipeline's normal failure-path lock release (is_running=0) —
+	# retried so a transient deadlock here can never leave the lock stuck on.
+	run_with_deadlock_retry(_write)
+
+	update_command_runtime_health(ai_command, "Failed", f"Failed at step: {step_name}")
+	create_audit_log(
+		ai_command, "Runtime Error", f"Failed at {step_name}", event_details=error_message[:4000], step_name=step_name, status="Failed"
+	)
+	publish_update(ai_command)
+	_safe_generate_audit_report(ai_command)
+
+
+def _release_lock_on_unexpected_error(ai_command, error_message):
+	"""Last-resort execution-lock release for a bug that escapes every per-stage
+	try/except above (_handle_failure, stop_if_cancel_requested,
+	mark_ready_for_frontend_testing all already release the lock on their own
+	expected paths). Wrapped around the whole body of each background pipeline
+	entry point so is_running can never be left stuck on regardless of where an
+	unhandled exception originates."""
+	frappe.log_error(title="AI Factory Unexpected Runtime Error", message=error_message[:4000])
+
+	try:
+		def _write():
+			doc = frappe.get_doc("AI Command", ai_command)
+			if not cint(doc.is_running):
+				return False
+			doc.status = "Failed"
+			doc.is_running = 0
+			doc.cancel_requested = 0
+			doc.completed_at = now_datetime()
+			doc.final_result = f"Execution stopped due to an unexpected runtime error.\n\n{error_message}"[:1900]
+			doc.error_summary = error_message[:1900]
+			doc.requires_manual_review = 1
+			doc.save(ignore_permissions=True)
+			frappe.db.commit()
+			return True
+
+		if run_with_deadlock_retry(_write):
+			create_audit_log(
+				ai_command,
+				"Runtime Error",
+				"Unexpected runtime error — execution lock released",
+				event_details=error_message[:4000],
+				status="Failed",
+			)
+			publish_update(ai_command)
+			_safe_generate_audit_report(ai_command)
+	except Exception:
+		frappe.log_error(title="AI Factory Lock Release Failed", message=traceback.format_exc()[:4000])
+
+
+def _finalize_success(ai_command):
+	"""Wave 2 finalizer — kept for the legacy start_execution pipeline."""
+	update_step(ai_command, STEP_NAMES["result"], status="Completed", progress=100, message="Execution completed")
+
+	steps = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command},
+		fields=["step_name", "status"],
+		order_by="creation asc",
+	)
+	summary_lines = [f"- {s.step_name}: {s.status}" for s in steps]
+	final_result = "AI Factory execution completed.\n\n" + "\n".join(summary_lines)
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.final_result = final_result
+		command.status = "Completed"
+		command.completed_at = now_datetime()
+		command.is_running = 0
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	publish_update(ai_command)
+
+
+def _run_pipeline(ai_command):
+	"""Wave 2 background job body: AI CTO Plan -> Claude Code -> Tests -> Final Result.
+	Kept for backward compatibility with start_execution."""
+	try:
+		_run_pipeline_body(ai_command)
+	except Exception:
+		# Safety net only — every expected failure inside _run_pipeline_body
+		# already releases the lock itself via _handle_failure. This only fires
+		# for a genuinely unexpected bug in the glue code around those calls.
+		_release_lock_on_unexpected_error(ai_command, traceback.format_exc())
+
+
+def _run_pipeline_body(ai_command):
+	try:
+		create_cto_plan(ai_command)
+	except Exception:
+		_handle_failure(ai_command, STEP_NAMES["cto"], traceback.format_exc())
+		return
+
+	settings = get_settings()
+
+	if cint(settings.enable_claude_execution):
+		try:
+			run_claude_code(ai_command)
+		except Exception:
+			_handle_failure(ai_command, STEP_NAMES["claude"], traceback.format_exc())
+			return
+	else:
+		update_step(
+			ai_command,
+			STEP_NAMES["claude"],
+			status="Skipped",
+			progress=0,
+			message="Claude execution disabled in settings",
+		)
+
+	if cint(settings.enable_test_execution):
+		try:
+			run_tests(ai_command)
+		except Exception:
+			_handle_failure(ai_command, STEP_NAMES["test"], traceback.format_exc())
+			return
+	else:
+		update_step(ai_command, STEP_NAMES["test"], status="Skipped", progress=0, message="Test execution disabled in settings")
+
+	_finalize_success(ai_command)
+
+
+def _run_pipeline_from_stage(ai_command, start_stage="preflight"):
+	"""Run the resumable Wave 3-5 stage sequence starting at start_stage
+	('preflight'|'claude'|'file_capture'|'test'|'build'|'migrate'). Used both for
+	the normal first run (start_stage='preflight', includes preflight itself) and
+	to continue after a successful step retry (start_stage=<next stage>). Checks
+	should_cancel() between every stage — never mid-subprocess."""
+	try:
+		_run_pipeline_from_stage_body(ai_command, start_stage)
+	except Exception:
+		# Safety net only — every expected failure inside the body already
+		# releases the lock itself (_handle_failure / stop_if_cancel_requested /
+		# mark_ready_for_frontend_testing). This only fires for a genuinely
+		# unexpected bug in the glue code around those calls.
+		_release_lock_on_unexpected_error(ai_command, traceback.format_exc())
+
+
+def _run_pipeline_from_stage_body(ai_command, start_stage="preflight"):
+	command = frappe.get_doc("AI Command", ai_command)
+	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
+	mode_flags = EXECUTION_MODES.get(execution_mode, EXECUTION_MODES[DEFAULT_EXECUTION_MODE])
+	settings = get_settings()
+
+	if start_stage not in STAGE_ORDER:
+		start_stage = "preflight"
+	start_index = STAGE_ORDER.index(start_stage)
+
+	if start_index <= STAGE_ORDER.index("preflight"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["preflight"]):
+			return
+		try:
+			preflight = run_preflight_check(ai_command)
+		except Exception:
+			_handle_failure(ai_command, STEP_NAMES["preflight"], traceback.format_exc())
+			return
+
+		if not preflight.get("passed"):
+			_handle_failure(
+				ai_command,
+				STEP_NAMES["preflight"],
+				"Preflight checks failed:\n- " + "\n- ".join(preflight.get("problems") or ["Unknown preflight failure"]),
+			)
+			return
+
+		if execution_mode == "Plan Only":
+			for key in ("claude", "file_capture", "test", "build", "migrate"):
+				update_step(ai_command, STEP_NAMES[key], status="Skipped", progress=0, message="Not applicable for Plan Only mode")
+			mark_ready_for_frontend_testing(ai_command)
+			return
+
+	if start_index <= STAGE_ORDER.index("claude"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["claude"]):
+			return
+		try:
+			run_controlled_development(ai_command)
+		except Exception:
+			_handle_failure(ai_command, STEP_NAMES["claude"], traceback.format_exc())
+			return
+
+	if start_index <= STAGE_ORDER.index("file_capture"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["file_capture"]):
+			return
+		if cint(settings.enable_file_change_capture):
+			try:
+				capture_file_changes(ai_command)
+			except Exception:
+				_handle_failure(ai_command, STEP_NAMES["file_capture"], traceback.format_exc())
+				return
+		else:
+			update_step(
+				ai_command, STEP_NAMES["file_capture"], status="Skipped", progress=0, message="File change capture disabled in settings"
+			)
+
+	if start_index <= STAGE_ORDER.index("test"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["test"]):
+			return
+		if cint(settings.enable_test_execution):
+			try:
+				run_tests(ai_command)
+			except Exception:
+				_handle_failure(ai_command, STEP_NAMES["test"], traceback.format_exc())
+				return
+		else:
+			update_step(ai_command, STEP_NAMES["test"], status="Skipped", progress=0, message="Test execution disabled in settings")
+
+	if start_index <= STAGE_ORDER.index("build"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["build"]):
+			return
+		wants_build = cint(settings.enable_bench_build) or mode_flags["build"]
+		if wants_build:
+			try:
+				run_build(ai_command)
+			except Exception:
+				_handle_failure(ai_command, STEP_NAMES["build"], traceback.format_exc())
+				return
+		else:
+			update_step(
+				ai_command, STEP_NAMES["build"], status="Skipped", progress=0, message="Build not requested for this execution mode/settings"
+			)
+
+	if start_index <= STAGE_ORDER.index("migrate"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["migrate"]):
+			return
+		wants_migrate = cint(settings.enable_bench_migrate) or mode_flags["migrate"]
+		if wants_migrate:
+			try:
+				run_migrate(ai_command)
+			except Exception:
+				_handle_failure(ai_command, STEP_NAMES["migrate"], traceback.format_exc())
+				return
+		else:
+			update_step(
+				ai_command,
+				STEP_NAMES["migrate"],
+				status="Skipped",
+				progress=0,
+				message="Migration not requested for this execution mode/settings",
+			)
+
+	mark_ready_for_frontend_testing(ai_command)
+
+
+def _run_development_pipeline(ai_command):
+	"""Wave 3-5 background job body: AI CTO Plan (+ checklist) -> resumable stage
+	sequence starting at Preflight."""
+	try:
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["cto"]):
+			return
+		try:
+			create_cto_plan(ai_command)
+		except Exception:
+			_handle_failure(ai_command, STEP_NAMES["cto"], traceback.format_exc())
+			return
+
+		_run_pipeline_from_stage(ai_command, "preflight")
+	except Exception:
+		# Safety net only — see _run_pipeline_from_stage's own wrapper for why.
+		_release_lock_on_unexpected_error(ai_command, traceback.format_exc())
+
+
+# Maps a resumable stage key to its runner function. Populated after the runner
+# functions are defined further down (see bottom of file) to avoid forward-reference
+# issues, since Python needs the names bound before building the dict.
+
+
+def rerun_step(ai_command, step_name):
+	"""Re-run exactly one supported step by name, then continue the pipeline from
+	the NEXT stage onward if the retry succeeds (mirrors the normal pipeline order).
+	Returns True on success (including a clean Plan Only short-circuit), False if
+	the retry itself failed (in which case _handle_failure has already run)."""
+	try:
+		return _rerun_step_body(ai_command, step_name)
+	except Exception:
+		# Safety net only — see _run_pipeline_from_stage's own wrapper for why.
+		_release_lock_on_unexpected_error(ai_command, traceback.format_exc())
+		return False
+
+
+def _rerun_step_body(ai_command, step_name):
+	key = _STEP_NAME_TO_STAGE_KEY.get(step_name)
+	if not key:
+		frappe.throw(f"{step_name} does not support retry")
+
+	command = frappe.get_doc("AI Command", ai_command)
+	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
+
+	runner = _STAGE_KEY_TO_RUNNER[key]
+	try:
+		result = runner(ai_command)
+	except Exception:
+		_handle_failure(ai_command, step_name, traceback.format_exc())
+		return False
+
+	if key == "preflight":
+		if not (result or {}).get("passed"):
+			_handle_failure(
+				ai_command,
+				step_name,
+				"Preflight checks failed:\n- " + "\n- ".join((result or {}).get("problems") or ["Unknown preflight failure"]),
+			)
+			return False
+		if execution_mode == "Plan Only":
+			for skip_key in ("claude", "file_capture", "test", "build", "migrate"):
+				update_step(ai_command, STEP_NAMES[skip_key], status="Skipped", progress=0, message="Not applicable for Plan Only mode")
+			mark_ready_for_frontend_testing(ai_command)
+			return True
+
+	next_index = STAGE_ORDER.index(key) + 1
+	if next_index < len(STAGE_ORDER):
+		_run_pipeline_from_stage(ai_command, STAGE_ORDER[next_index])
+	else:
+		mark_ready_for_frontend_testing(ai_command)
+	return True
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 2 (kept for backward compatibility)
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def start_execution(ai_command):
+	"""Wave 2 pipeline: AI CTO -> Claude Code -> Test Runner. Superseded by
+	start_development_execution but kept working for existing integrations."""
+	if not frappe.db.exists("AI Command", ai_command):
+		frappe.throw(f"AI Command {ai_command} not found")
+
+	settings = get_settings()
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.status = "Planning"
+		if not command.started_at:
+			command.started_at = now_datetime()
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	update_step(ai_command, STEP_NAMES["cto"], status="Running", progress=10, message="Starting AI CTO planning...")
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	job_timeout = max(3600, timeout_seconds * 2 + 300)
+
+	frappe.enqueue(
+		"ai_factory.ai_factory.runtime._run_pipeline",
+		queue="long",
+		timeout=job_timeout,
+		enqueue_after_commit=True,
+		ai_command=ai_command,
+	)
+
+	return {"ai_command": ai_command, "status": "Planning"}
+
+
+@frappe.whitelist()
+def run_claude_code(ai_command):
+	"""Wave 2 simple Claude invocation (no execution_mode awareness, no streaming).
+	Kept for backward compatibility — Wave 3/4 use run_controlled_development instead."""
+	settings = get_settings()
+
+	if not cint(settings.enable_claude_execution):
+		update_step(
+			ai_command,
+			STEP_NAMES["claude"],
+			status="Skipped",
+			progress=0,
+			message="Claude execution disabled in settings",
+		)
+		return {"status": "Skipped"}
+
+	command = frappe.get_doc("AI Command", ai_command)
+
+	def _write():
+		doc = frappe.get_doc("AI Command", ai_command)
+		doc.status = "Running Claude Code"
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	update_step(ai_command, STEP_NAMES["claude"], status="Running", progress=10, message="Starting Claude Code Agent...")
+
+	paths = get_target_paths(settings)
+	claude_cmd = settings.claude_code_command or "claude"
+	validate_safe_command(claude_cmd)
+
+	prompt = CLAUDE_PROMPT_TEMPLATE.format(
+		target_app=paths["target_app_name"],
+		plan=command.ai_cto_plan or "(no plan available)",
+	)
+
+	update_step(ai_command, STEP_NAMES["claude"], progress=30, message="Sending plan to Claude Code...")
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+
+	update_step(ai_command, STEP_NAMES["claude"], progress=60, message="Claude Code running...")
+
+	result = run_process([claude_cmd, "--print", prompt], cwd=paths["target_app_path"], timeout_seconds=timeout_seconds)
+
+	if _looks_like_unsupported_flag(result):
+		append_log(ai_command, STEP_NAMES["claude"], "--print not supported by installed Claude Code CLI, retrying without it")
+		result = run_process([claude_cmd, prompt], cwd=paths["target_app_path"], timeout_seconds=timeout_seconds)
+
+	update_step(ai_command, STEP_NAMES["claude"], progress=90, message="Capturing result...")
+
+	output = (result.get("stdout") or "").strip()
+	error_output = (result.get("stderr") or "").strip()
+	log_message = output or "(no stdout)"
+	if error_output:
+		log_message += f"\n\n[stderr]\n{error_output}"
+	append_log(ai_command, STEP_NAMES["claude"], log_message)
+
+	if result.get("timed_out"):
+		update_step(ai_command, STEP_NAMES["claude"], status="Failed", progress=100, message="Claude Code execution timed out")
+		frappe.throw("Claude Code execution timed out")
+
+	if result.get("returncode") != 0:
+		update_step(ai_command, STEP_NAMES["claude"], status="Failed", progress=100, message="Claude Code exited with an error")
+		frappe.throw(f"Claude Code exited with code {result.get('returncode')}")
+
+	update_step(ai_command, STEP_NAMES["claude"], status="Completed", progress=100, message="Claude Code Agent completed")
+
+	return {"status": "Completed", "stdout": output, "stderr": error_output}
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 4: streaming process execution
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def stream_process(command_args, cwd, timeout_seconds, step_name, ai_command):
+	"""Run a command via Popen, streaming its merged stdout/stderr into the step's
+	log_output as it produces output (batched — up to 20 lines or 1 second between
+	writes — to avoid flooding realtime), tracking log_line_count/last_log_at/
+	is_live, and finalizing status/progress/duration/exit_code/has_error when it exits.
+
+	Progress milestones per Wave 4 spec: 10 (start) -> 30 (first output) ->
+	60 (still running) -> 90 (process finished) -> 100 (final, saved).
+
+	Used for the long-running steps: Claude Code Agent, Test Runner, Build Runner,
+	Migration Runner. A background `threading.Timer` enforces timeout_seconds even
+	if the process never produces output (a plain post-hoc deadline check can't —
+	it would never run while blocked inside a line read).
+	"""
+	if isinstance(command_args, str):
+		command_args = shlex.split(command_args)
+	timeout_seconds = cint(timeout_seconds) or 900
+
+	if not os.path.isdir(cwd):
+		update_step(ai_command, step_name, status="Failed", progress=100, message=f"Working directory does not exist: {cwd}")
+		return {"returncode": -1, "stdout": "", "stderr": "", "timed_out": False}
+
+	update_step(ai_command, step_name, status="Running", progress=10, message=f"Starting {step_name}...")
+
+	try:
+		process = subprocess.Popen(
+			command_args,
+			cwd=cwd,
+			stdout=subprocess.PIPE,
+			stderr=subprocess.STDOUT,
+			text=True,
+			bufsize=1,
+			shell=False,
+		)
+	except FileNotFoundError as e:
+		update_step(ai_command, step_name, status="Failed", progress=100, message=f"Command not found: {e}", error_summary=str(e))
+		return {"returncode": -1, "stdout": "", "stderr": str(e), "timed_out": False}
+
+	timed_out_event = threading.Event()
+
+	def _kill_on_timeout():
+		if process.poll() is None:
+			timed_out_event.set()
+			try:
+				process.kill()
+			except Exception:
+				pass
+
+	timer = threading.Timer(timeout_seconds, _kill_on_timeout)
+	timer.daemon = True
+	timer.start()
+
+	batch = []
+	first_line_seen = False
+	last_flush = time.monotonic()
+
+	def flush_batch(progress=None):
+		nonlocal batch, last_flush
+		if batch:
+			append_live_log(ai_command, step_name, "\n".join(batch), progress=progress)
+			batch = []
+		elif progress is not None:
+			update_step(ai_command, step_name, progress=progress, append_log=False)
+		last_flush = time.monotonic()
+
+	try:
+		for raw_line in iter(process.stdout.readline, ""):
+			line = raw_line.rstrip("\n")
+			batch.append(line)
+
+			if not first_line_seen:
+				first_line_seen = True
+				flush_batch(progress=30)
+				continue
+
+			now = time.monotonic()
+			if len(batch) >= 20 or (now - last_flush) >= 1.0:
+				flush_batch(progress=60)
+	finally:
+		timer.cancel()
+
+	flush_batch(progress=90 if first_line_seen else None)
+
+	try:
+		process.stdout.close()
+	except Exception:
+		pass
+
+	try:
+		returncode = process.wait(timeout=10)
+	except subprocess.TimeoutExpired:
+		process.kill()
+		returncode = process.wait()
+
+	timed_out = timed_out_event.is_set()
+
+	matches = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command, "step_name": step_name},
+		fields=["name", "log_output"],
+		order_by="creation desc",
+		limit=1,
+	)
+	full_log = matches[0].log_output if matches else ""
+
+	if matches:
+
+		def _write():
+			step_doc = frappe.get_doc("AI Execution Step", matches[0].name)
+			step_doc.is_live = 0
+			step_doc.save(ignore_permissions=True)
+			frappe.db.commit()
+
+		run_with_deadlock_retry(_write)
+
+	update_step_duration(ai_command, step_name)
+
+	if timed_out:
+		update_step(
+			ai_command,
+			step_name,
+			status="Failed",
+			progress=100,
+			message=f"{step_name} timed out after {timeout_seconds}s",
+			error_summary=f"Timed out after {timeout_seconds}s",
+		)
+		return {"returncode": None, "stdout": full_log or "", "stderr": "", "timed_out": True}
+
+	if returncode == 0:
+		update_step(ai_command, step_name, status="Completed", progress=100, message=f"{step_name} completed", exit_code=returncode)
+	else:
+		tail = "\n".join((full_log or "").splitlines()[-5:])
+		update_step(
+			ai_command,
+			step_name,
+			status="Failed",
+			progress=100,
+			message=f"{step_name} exited with code {returncode}",
+			exit_code=returncode,
+			error_summary=(f"Exit code {returncode}. {tail}" if tail else f"Exit code {returncode}"),
+		)
+
+	return {"returncode": returncode, "stdout": full_log or "", "stderr": "", "timed_out": False}
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — shared (create_cto_plan) and Wave 3/4
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def create_cto_plan(ai_command):
+	"""Generate a deterministic AI CTO development plan (no external LLM yet),
+	then generate the frontend validation checklist from it."""
+	command = frappe.get_doc("AI Command", ai_command)
+	settings = get_settings()
+
+	update_step(ai_command, STEP_NAMES["cto"], status="Running", progress=25, message="Analyzing CEO command...")
+
+	plan = _build_cto_plan(command, settings)
+
+	update_step(ai_command, STEP_NAMES["cto"], progress=50, message="Drafting development plan...")
+
+	def _write():
+		doc = frappe.get_doc("AI Command", ai_command)
+		doc.ai_cto_plan = plan
+		if doc.status in (None, "", "Draft"):
+			doc.status = "Planning"
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	update_step(ai_command, STEP_NAMES["cto"], progress=65, message="Generating frontend validation checklist...")
+	generate_frontend_validation_checklist(ai_command)
+
+	update_step(ai_command, STEP_NAMES["cto"], progress=85, message="Finalizing plan...")
+	update_step(ai_command, STEP_NAMES["cto"], status="Completed", progress=100, message="AI CTO plan ready")
+
+	return {"ai_command": ai_command, "ai_cto_plan": plan}
+
+
+def _build_cto_plan(command, settings):
+	site = frappe.local.site
+	target_app = command.project_app or settings.target_app_name or "ai_assistant"
+
+	goal = (command.command_message or "").strip() or "(no details provided)"
+	dev_instructions = (
+		f'Implement the following request inside the `{target_app}` app only:\n\n'
+		f'"{goal}"\n\n'
+		"Guidelines:\n"
+		"- Make the smallest change set that satisfies the request.\n"
+		f"- Follow existing Frappe app conventions already used in {target_app}.\n"
+		f"- Do not touch files outside the {target_app} app.\n"
+		"- Do not run destructive commands (rm -rf, sudo, docker, git push, "
+		"bench drop-site, bench uninstall-app, bench destroy, chmod 777, chown)."
+	)
+
+	return f"""# AI CTO Execution Plan
+
+## CEO Command
+{command.command_title}
+
+{command.command_message}
+
+## Target App
+{target_app}
+
+## Goal
+Implement the CEO command above: {goal}
+
+## Likely Areas
+- DocTypes
+- Pages
+- Backend Methods
+- Frontend JS/CSS
+- Tests
+
+## Development Instructions for Claude Code
+{dev_instructions}
+
+## Test Plan
+- bench --site {site} migrate
+- bench build
+- {settings.test_command or DEFAULT_TEST_COMMAND}
+- Manually verify the affected pages/forms in the browser after the commands above pass
+
+## Safety Rules
+- Do not delete existing business logic
+- Do not push to git
+- Do not deploy
+- Do not modify unrelated apps
+"""
+
+
+@frappe.whitelist()
+def start_development_execution(ai_command, execution_mode=None):
+	"""Kick off the Wave 3-5 pipeline in the background:
+	AI CTO Plan -> Preflight -> Claude Development -> File Capture -> Tests ->
+	Build/Migrate (optional) -> Final Result -> Ready for frontend testing.
+
+	execution_mode, if given, overrides the command's stored mode (e.g. the
+	dashboard's "Start Plan Only" button forces "Plan Only" here rather than
+	via a direct client-side doctype write, since AI Command is read-only for
+	non-System-Manager roles).
+
+	Blocked with a clear error if another execution is already running and
+	allow_parallel_executions is disabled (Wave 5 execution lock).
+	"""
+	if not frappe.db.exists("AI Command", ai_command):
+		frappe.throw(f"AI Command {ai_command} not found")
+
+	allowed, lock_message = check_execution_lock(ai_command)
+	if not allowed:
+		create_audit_log(ai_command, "Safety Blocked", lock_message)
+		frappe.throw(RUNTIME_LOCK_ACTIVE_MESSAGE)
+
+	settings = get_settings()
+
+	def _write():
+		# Re-checked here, right before the lock is actually acquired, to close
+		# most of the window between the check above and this write — two
+		# concurrent start requests could otherwise both pass the check above
+		# and both flip is_running=1 on different commands past the configured
+		# limit (Security/Reliability: no conflicting runtime execution requests).
+		allowed, lock_message = check_execution_lock(ai_command)
+		if not allowed:
+			frappe.throw(RUNTIME_LOCK_ACTIVE_MESSAGE)
+
+		doc = frappe.get_doc("AI Command", ai_command)
+		if execution_mode and execution_mode in EXECUTION_MODES:
+			doc.execution_mode = execution_mode
+		doc.status = "Planning"
+		doc.runtime_health_status = "Unknown"
+		doc.is_running = 1
+		doc.cancel_requested = 0
+		doc.failed_step = ""
+		doc.error_summary = ""
+		if not doc.started_at:
+			doc.started_at = now_datetime()
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+		return doc.execution_mode
+
+	resolved_execution_mode = run_with_deadlock_retry(_write)
+
+	create_audit_log(ai_command, "Execution Started", f"Execution started in {resolved_execution_mode} mode")
+
+	update_step(ai_command, STEP_NAMES["cto"], status="Running", progress=10, message="Starting AI CTO planning...")
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	job_timeout = max(3600, timeout_seconds * 4 + 900)
+
+	frappe.enqueue(
+		"ai_factory.ai_factory.runtime._run_development_pipeline",
+		queue="long",
+		timeout=job_timeout,
+		enqueue_after_commit=True,
+		ai_command=ai_command,
+	)
+
+	return {"ai_command": ai_command, "status": "Planning"}
+
+
+@frappe.whitelist()
+def run_preflight_check(ai_command):
+	"""Verify settings/paths/executables/site are ready before Claude ever runs.
+	Command-safety validation happens per-executable, right before each real
+	subprocess call (run_controlled_development/run_tests/run_build/run_migrate)
+	— not here, since nothing here executes a shell command."""
+	command = frappe.get_doc("AI Command", ai_command)
+	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
+	mode_flags = EXECUTION_MODES.get(execution_mode, EXECUTION_MODES[DEFAULT_EXECUTION_MODE])
+
+	update_step(ai_command, STEP_NAMES["preflight"], status="Running", progress=20, message="Running preflight safety checks...")
+
+	settings = get_settings()
+	problems = []
+
+	if not settings.get("target_app_name"):
+		problems.append("target_app_name is not configured")
+
+	bench_path = settings.get("bench_path") or get_bench_path()
+	if not bench_path or not os.path.isdir(bench_path):
+		problems.append(f"bench_path does not exist: {bench_path}")
+
+	apps_path = settings.get("apps_path")
+	if not apps_path or not os.path.isdir(apps_path):
+		problems.append(f"apps_path does not exist: {apps_path}")
+
+	allowed_project_path = settings.get("allowed_project_path")
+	if not allowed_project_path or not os.path.isdir(allowed_project_path):
+		problems.append(f"allowed_project_path does not exist: {allowed_project_path}")
+
+	if not settings.get("claude_code_command"):
+		problems.append("claude_code_command is not configured")
+
+	target_app_path = None
+	try:
+		paths = get_target_paths_for_app(command.project_app, settings)
+		target_app_path = paths["target_app_path"]
+	except Exception as e:
+		problems.append(str(e))
+
+	claude_binary = settings.get("claude_code_command") or "claude"
+	claude_which = run_process(["which", claude_binary], cwd=bench_path, timeout_seconds=15)
+	if claude_which.get("returncode") != 0:
+		problems.append(f"Claude Code executable not found on PATH: {claude_binary}")
+
+	bench_which = run_process(["which", "bench"], cwd=bench_path, timeout_seconds=15)
+	if bench_which.get("returncode") != 0:
+		problems.append("bench executable not found on PATH")
+
+	site_name = settings.get("site_name") or detect_site_name()
+	if not site_name:
+		problems.append("site_name is not configured and could not be detected")
+
+	if mode_flags["requires_real_dev"] and not cint(settings.get("enable_real_development")):
+		problems.append(
+			f"enable_real_development is disabled in AI Factory Settings but execution mode "
+			f"'{execution_mode}' requires real development"
+		)
+
+	passed = not problems
+
+	if passed:
+		update_step(ai_command, STEP_NAMES["preflight"], status="Completed", progress=100, message="Preflight checks passed")
+	else:
+		message = "Preflight checks failed:\n- " + "\n- ".join(problems)
+		update_step(ai_command, STEP_NAMES["preflight"], status="Failed", progress=100, message=message, error_summary="; ".join(problems))
+
+	return {"passed": passed, "problems": problems, "target_app_path": target_app_path, "site_name": site_name}
+
+
+@frappe.whitelist()
+def run_controlled_development(ai_command):
+	"""Run Claude Code (streamed) against the target app path only, gated by
+	enable_real_development for any mode that isn't Plan Only / Read Only."""
+	settings = get_settings()
+	command = frappe.get_doc("AI Command", ai_command)
+	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
+	mode_flags = EXECUTION_MODES.get(execution_mode, EXECUTION_MODES[DEFAULT_EXECUTION_MODE])
+
+	if not mode_flags["run_claude"]:
+		update_step(ai_command, STEP_NAMES["claude"], status="Skipped", progress=0, message=f"Not applicable for {execution_mode} mode")
+		return {"status": "Skipped"}
+
+	if mode_flags["requires_real_dev"] and not cint(settings.enable_real_development):
+		update_step(
+			ai_command,
+			STEP_NAMES["claude"],
+			status="Skipped",
+			progress=0,
+			message="Real development disabled in AI Factory Settings (enable_real_development=0)",
+		)
+		frappe.throw("Real development requires enable_real_development=1 in AI Factory Settings")
+
+	def _write():
+		doc = frappe.get_doc("AI Command", ai_command)
+		doc.status = "Running Claude Code"
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	paths = get_target_paths_for_app(command.project_app, settings)
+	claude_cmd = settings.claude_code_command or "claude"
+	validate_safe_command(claude_cmd)
+
+	strict_rules = list(BASE_STRICT_RULES)
+	if mode_flags.get("read_only"):
+		strict_rules.insert(0, READ_ONLY_RULE)
+
+	prompt = CLAUDE_DEV_PROMPT_TEMPLATE.format(
+		target_app=paths["target_app_name"],
+		target_app_path=paths["target_app_path"],
+		strict_rules="\n".join(f"- {r}" for r in strict_rules),
+		command_title=command.command_title,
+		command_message=command.command_message,
+		plan=command.ai_cto_plan or "(no plan available)",
+	)
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+
+	# Claude Code's file-edit tools require interactive approval by default, which
+	# never arrives in a non-interactive background job — so a real (non read-only)
+	# development run would otherwise always stall asking for permission. We only
+	# pass --permission-mode acceptEdits (auto-approve Edit/Write, nothing else)
+	# when the operator has explicitly opted in via enable_real_development=1 AND
+	# the mode isn't Read Only; that setting is the human authorization gate for
+	# this exact capability (confirmed explicitly by the user for Wave 3). cwd
+	# stays pinned to target_app_path throughout, and no other tool category
+	# (Bash, WebFetch, etc.) is pre-approved by this flag.
+	real_dev_args = []
+	if mode_flags["requires_real_dev"] and cint(settings.enable_real_development):
+		real_dev_args = ["--permission-mode", "acceptEdits"]
+
+	result = stream_process(
+		[claude_cmd, "--print", *real_dev_args, prompt],
+		cwd=paths["target_app_path"],
+		timeout_seconds=timeout_seconds,
+		step_name=STEP_NAMES["claude"],
+		ai_command=ai_command,
+	)
+
+	if _looks_like_unsupported_flag(result):
+		append_log(ai_command, STEP_NAMES["claude"], "--print not supported by installed Claude Code CLI, retrying without it")
+		result = stream_process(
+			[claude_cmd, *real_dev_args, prompt],
+			cwd=paths["target_app_path"],
+			timeout_seconds=timeout_seconds,
+			step_name=STEP_NAMES["claude"],
+			ai_command=ai_command,
+		)
+
+	if result.get("timed_out"):
+		frappe.throw("Claude Code execution timed out")
+
+	if result.get("returncode") != 0:
+		frappe.throw(f"Claude Code exited with code {result.get('returncode')}")
+
+	return {"status": "Completed"}
+
+
+@frappe.whitelist()
+def capture_file_changes(ai_command):
+	"""Capture git status/diff --stat inside the target app path. Never runs
+	git add/commit/push — read-only inspection only."""
+	settings = get_settings()
+
+	if not cint(settings.enable_file_change_capture):
+		update_step(ai_command, STEP_NAMES["file_capture"], status="Skipped", progress=0, message="File change capture disabled in settings")
+		return {"status": "Skipped"}
+
+	update_step(ai_command, STEP_NAMES["file_capture"], status="Running", progress=30, message="Capturing file changes...")
+
+	project_app = frappe.db.get_value("AI Command", ai_command, "project_app")
+	target_app_path = get_target_paths_for_app(project_app, settings)["target_app_path"]
+
+	status_text = get_git_status(target_app_path)
+	update_step(ai_command, STEP_NAMES["file_capture"], progress=60, message="git status captured")
+
+	diff_text = get_git_diff_summary(target_app_path)
+	update_step(ai_command, STEP_NAMES["file_capture"], progress=90, message="git diff captured")
+
+	append_log(
+		ai_command,
+		STEP_NAMES["file_capture"],
+		f"git status:\n{status_text or '(clean — no changes)'}\n\ngit diff --stat:\n{diff_text or '(no diff)'}",
+	)
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.files_changed = status_text or "(no file changes detected)"
+		command.git_diff_summary = diff_text or "(no diff)"
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	update_step(ai_command, STEP_NAMES["file_capture"], status="Completed", progress=100, message="File change capture completed")
+
+	return {"status": "Completed", "files_changed": status_text, "git_diff_summary": diff_text}
+
+
+@frappe.whitelist()
+def run_tests(ai_command):
+	"""Run the configured test command (from AI Factory Settings only) from
+	bench_path, streaming its output live into the Test Runner step."""
+	settings = get_settings()
+
+	def _write():
+		doc = frappe.get_doc("AI Command", ai_command)
+		doc.status = "Testing"
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	test_command_text = (settings.test_command or DEFAULT_TEST_COMMAND).strip()
+	validate_safe_command(test_command_text)
+
+	paths = get_target_paths(settings)
+	command_args = shlex.split(test_command_text)
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	result = stream_process(
+		command_args, cwd=paths["bench_path"], timeout_seconds=timeout_seconds, step_name=STEP_NAMES["test"], ai_command=ai_command
+	)
+
+	output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
+	append_command_result(ai_command, "test_result", output or "(no output)")
+
+	if result.get("timed_out"):
+		frappe.throw("Test command timed out")
+
+	if result.get("returncode") != 0:
+		frappe.throw(f"Test command exited with code {result.get('returncode')}")
+
+	return {"status": "Completed", "stdout": output}
+
+
+@frappe.whitelist()
+def run_build(ai_command):
+	"""Run AI Factory Settings.build_command (default: bench build) from bench_path,
+	streaming its output live into the Build Runner step."""
+	settings = get_settings()
+
+	build_command_text = (settings.build_command or "bench build").strip()
+	validate_safe_command(build_command_text)
+
+	paths = get_target_paths(settings)
+	command_args = shlex.split(build_command_text)
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	result = stream_process(
+		command_args, cwd=paths["bench_path"], timeout_seconds=timeout_seconds, step_name=STEP_NAMES["build"], ai_command=ai_command
+	)
+
+	output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
+	append_command_result(ai_command, "build_result", output or "(no output)")
+
+	if result.get("timed_out"):
+		frappe.throw("Build command timed out")
+
+	if result.get("returncode") != 0:
+		frappe.throw(f"Build command exited with code {result.get('returncode')}")
+
+	return {"status": "Completed", "stdout": output}
+
+
+def _ensure_app_workspace(app_name):
+	"""Make sure a public Workspace named after app_name exists in the desk
+	sidebar. Many freshly generated apps (including ones Claude Code writes
+	for AI Factory) don't ship their own workspace fixture, so without this
+	an installed app's doctypes are live but invisible/unreachable from the
+	desk. Idempotent (no-op if a workspace by this title already exists) and
+	a no-op if the app has no doctypes of its own to link to.
+
+	frappe.flags.in_migrate=True is the same bypass frappe's own fixture sync
+	uses (see frappe.desk.doctype.workspace.workspace.disable_saving_as_public)
+	to save a *public* workspace without requiring the current user to hold
+	the Workspace Manager role — this can run as whichever user's session
+	enqueued the pipeline, not necessarily an admin."""
+	title = app_name.replace("_", " ").title()
+
+	if frappe.db.exists("Workspace", title):
+		return False
+
+	modules = frappe.get_all("Module Def", filters={"app_name": app_name}, pluck="name")
+	if not modules:
+		return False
+
+	doctypes = frappe.get_all(
+		"DocType",
+		filters={"module": ["in", modules], "istable": 0, "issingle": 0},
+		fields=["name"],
+		order_by="name asc",
+	)
+	if not doctypes:
+		return False
+
+	content_blocks = [
+		{"id": "hdr-shortcuts", "type": "header", "data": {"text": f'<span class="h4"><b>{title}</b></span>', "col": 12}},
+		{"id": "card-records", "type": "card", "data": {"card_name": title, "col": 4}},
+	]
+
+	def _write():
+		frappe.flags.in_migrate = True
+		try:
+			doc = frappe.new_doc("Workspace")
+			doc.title = title
+			doc.label = title
+			doc.module = modules[0]
+			doc.public = 1
+			doc.for_user = ""
+			doc.icon = "folder-normal"
+			doc.is_hidden = 0
+			doc.content = frappe.as_json(content_blocks)
+			doc.append(
+				"links",
+				{
+					"type": "Card Break",
+					"label": title,
+					"link_type": "DocType",
+					"link_count": len(doctypes),
+					"onboard": 1,
+				},
+			)
+			for d in doctypes:
+				doc.append(
+					"links",
+					{"type": "Link", "label": d.name, "link_type": "DocType", "link_to": d.name, "onboard": 1},
+				)
+			doc.insert(ignore_permissions=True)
+			frappe.db.commit()
+			return doc.name
+		finally:
+			frappe.flags.in_migrate = False
+
+	return run_with_deadlock_retry(_write)
+
+
+def _ensure_app_installed_on_site(ai_command, app_name, site_name, settings):
+	"""Explicitly check whether app_name is already installed on site_name
+	before doing anything — only runs `bench --site <site_name> install-app
+	<app_name>` when it's genuinely missing, so an already-installed app is
+	never reinstalled. `bench new-app` (see ensure_project_app) only
+	scaffolds an app under bench/apps, it never installs it on any site, so
+	without this a brand-new app's doctypes/hooks/pages would never actually
+	take effect even after Claude Code writes real code into it and Build
+	Runner builds its assets.
+
+	Either way (already installed, or just installed), also makes sure the
+	app has a public Workspace in the desk sidebar (_ensure_app_workspace)
+	and records the outcome into AI Command.migrate_result so it shows up in
+	the runtime audit report's deployment/install result."""
+	already_installed = app_name in frappe.get_installed_apps()
+
+	if already_installed:
+		append_log(ai_command, STEP_NAMES["migrate"], f"Deployment Agent: '{app_name}' is already installed on site '{site_name}' — skipping install.")
+		create_audit_log(
+			ai_command, "App Verified", f"Deployment Agent: '{app_name}' already installed on site '{site_name}'", step_name=STEP_NAMES["migrate"]
+		)
+		append_command_result(ai_command, "migrate_result", f"[Deployment Agent] '{app_name}' already installed on site '{site_name}' — skipped.")
+	else:
+		install_args = ["bench", "--site", site_name, "install-app", app_name]
+		validate_safe_command(install_args)
+
+		bench_path = os.path.realpath(settings.bench_path or get_bench_path())
+		timeout_seconds = cint(settings.command_timeout_seconds) or 900
+
+		install_message = "Deployment Agent: Installing new app on localhost"
+		append_log(ai_command, STEP_NAMES["migrate"], install_message)
+		create_audit_log(ai_command, "App Created", install_message, step_name=STEP_NAMES["migrate"])
+
+		result = run_process(install_args, cwd=bench_path, timeout_seconds=timeout_seconds)
+
+		output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
+		if result.get("stderr"):
+			output += f"\n\n[stderr]\n{trim_log(result['stderr'].strip(), cint(settings.max_log_chars) or 50000)}"
+		append_log(ai_command, STEP_NAMES["migrate"], output or "(no output)")
+
+		failed = result.get("timed_out") or result.get("returncode") != 0
+		if failed:
+			failure_message = f"Deployment Agent: Could not install new app '{app_name}' on localhost. Please review the Migration Runner log and try again."
+			append_log(ai_command, STEP_NAMES["migrate"], failure_message)
+			create_audit_log(ai_command, "App Provisioning Failed", failure_message, step_name=STEP_NAMES["migrate"])
+			append_command_result(ai_command, "migrate_result", f"[Deployment Agent] FAILED to install '{app_name}' on site '{site_name}'.\n\n{output}")
+			frappe.throw(failure_message)
+
+		success_message = "Deployment Agent: New app installed successfully"
+		append_log(ai_command, STEP_NAMES["migrate"], success_message)
+		create_audit_log(ai_command, "App Created", success_message, step_name=STEP_NAMES["migrate"])
+		append_command_result(ai_command, "migrate_result", f"[Deployment Agent] '{app_name}' installed successfully on site '{site_name}'.")
+
+	try:
+		if _ensure_app_workspace(app_name):
+			create_audit_log(
+				ai_command,
+				"App Created",
+				f"Deployment Agent: Workspace '{app_name.replace('_', ' ').title()}' added to the desk",
+				step_name=STEP_NAMES["migrate"],
+			)
+	except Exception:
+		# Never let a workspace-creation hiccup fail an otherwise-successful
+		# app install — the app is installed and usable either way.
+		frappe.log_error(title="AI Factory Workspace Creation Failed", message=traceback.format_exc()[:4000])
+
+
+@frappe.whitelist()
+def run_migrate(ai_command):
+	"""Run AI Factory Settings.migrate_command (or bench --site [site_name] migrate)
+	from bench_path, streaming its output live into the Migration Runner step.
+
+	First makes sure the command's own project_app is actually installed on
+	the target site (see _ensure_app_installed_on_site) — this is the
+	"Deployment Agent" step that turns a newly created-but-inert app into one
+	that's really running on the site, for any execution mode that reaches
+	Migration Runner (Full Pipeline in particular)."""
+	settings = get_settings()
+	command = frappe.get_doc("AI Command", ai_command)
+
+	site_name = settings.get("site_name") or detect_site_name()
+	if command.project_app and command.project_app not in CORE_APPS_NEVER_TARGETABLE and site_name:
+		_ensure_app_installed_on_site(ai_command, command.project_app, site_name, settings)
+
+	migrate_command_text = (settings.migrate_command or "").strip()
+	if not migrate_command_text and site_name:
+		migrate_command_text = f"bench --site {site_name} migrate"
+
+	if not migrate_command_text:
+		update_step(
+			ai_command,
+			STEP_NAMES["migrate"],
+			status="Skipped",
+			progress=0,
+			message="No migrate_command configured and site_name could not be detected",
+		)
+		return {"status": "Skipped"}
+
+	validate_safe_command(migrate_command_text)
+
+	paths = get_target_paths(settings)
+	command_args = shlex.split(migrate_command_text)
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	result = stream_process(
+		command_args, cwd=paths["bench_path"], timeout_seconds=timeout_seconds, step_name=STEP_NAMES["migrate"], ai_command=ai_command
+	)
+
+	output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
+	append_command_result(ai_command, "migrate_result", output or "(no output)")
+
+	if result.get("timed_out"):
+		frappe.throw("Migrate command timed out")
+
+	if result.get("returncode") != 0:
+		frappe.throw(f"Migrate command exited with code {result.get('returncode')}")
+
+	return {"status": "Completed", "stdout": output}
+
+
+@frappe.whitelist()
+def mark_ready_for_frontend_testing(ai_command):
+	"""Build the execution_summary, mark Final Result Completed, release the
+	execution lock, and flag the command for mandatory manual review — this app
+	never self-certifies as done."""
+	command = frappe.get_doc("AI Command", ai_command)
+
+	steps = frappe.get_all(
+		"AI Execution Step", filters={"ai_command": ai_command}, fields=["step_name", "status"], order_by="creation asc"
+	)
+	# Exclude Final Result itself — it's the outcome reporter we're about to set,
+	# not a pipeline stage, and after a successful retry_failed_step it can still
+	# carry a stale "Failed" status from the earlier failed attempt.
+	failed = [s for s in steps if s.status == "Failed" and s.step_name != STEP_NAMES["result"]]
+	final_status = "Failed" if failed else "Completed"
+
+	summary = f"""# Execution {final_status}
+
+## Status
+{final_status}
+
+## Files Changed
+{_short(command.files_changed)}
+
+## Test Result
+{_short(command.test_result)}
+
+## Build Result
+{_short(command.build_result)}
+
+## Migration Result
+{_short(command.migrate_result)}
+
+## Frontend Manual Testing
+Open Frappe/ERPNext frontend and verify the requested feature.
+
+## Manual Review Required
+Yes
+"""
+
+	def _write():
+		doc = frappe.get_doc("AI Command", ai_command)
+		doc.execution_summary = summary
+		doc.final_result = summary
+		doc.requires_manual_review = 1
+		doc.status = final_status
+		doc.completed_at = now_datetime()
+		doc.is_running = 0
+		doc.cancel_requested = 0
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	# This is the pipeline's normal lock-release point (is_running=0) — retried
+	# like every other AI Command write so a transient deadlock here can never
+	# leave the execution lock stuck on.
+	run_with_deadlock_retry(_write)
+
+	update_command_runtime_health(
+		ai_command,
+		"Healthy" if final_status == "Completed" else "Warning",
+		"Execution completed" if final_status == "Completed" else "Execution finished with a failed step",
+	)
+
+	update_step(ai_command, STEP_NAMES["result"], status="Completed", progress=100, message="Ready for frontend manual testing")
+
+	if final_status == "Completed":
+		create_audit_log(ai_command, "Execution Completed", "Execution completed — ready for frontend manual testing")
+
+	calculate_readiness_score(ai_command)
+	_safe_generate_audit_report(ai_command)
+
+	return {"ai_command": ai_command, "status": final_status}
+
+
+@frappe.whitelist()
+def get_execution_result(ai_command):
+	"""Return the command, plan, steps, and per-agent logs/results for a single AI Command."""
+	if not frappe.db.exists("AI Command", ai_command):
+		frappe.throw(f"AI Command {ai_command} not found")
+
+	command = frappe.get_doc("AI Command", ai_command).as_dict()
+	steps = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command},
+		fields=STEP_FIELDS,
+		order_by="creation asc",
+	)
+
+	def _step_log(name):
+		for s in steps:
+			if s.step_name == name:
+				return s.log_output
+		return None
+
+	settings = get_settings()
+
+	return {
+		"ai_command": command,
+		"ai_cto_plan": command.get("ai_cto_plan"),
+		"steps": steps,
+		"claude_logs": _step_log(STEP_NAMES["claude"]),
+		"test_logs": _step_log(STEP_NAMES["test"]),
+		"build_logs": _step_log(STEP_NAMES["build"]),
+		"migrate_logs": _step_log(STEP_NAMES["migrate"]),
+		"files_changed": command.get("files_changed"),
+		"git_diff_summary": command.get("git_diff_summary"),
+		"final_result": command.get("final_result"),
+		"execution_summary": command.get("execution_summary"),
+		"settings": {
+			"enable_claude_execution": cint(settings.enable_claude_execution),
+			"enable_test_execution": cint(settings.enable_test_execution),
+			"enable_real_development": cint(settings.enable_real_development),
+			"enable_bench_build": cint(settings.enable_bench_build),
+			"enable_bench_migrate": cint(settings.enable_bench_migrate),
+		},
+	}
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 4: frontend validation checklist
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def generate_frontend_validation_checklist(ai_command):
+	"""Create the AI Frontend Validation Item records and save a readable checklist
+	into AI Command.frontend_validation_checklist. Called from create_cto_plan right
+	after the AI CTO plan is generated — never at command creation time."""
+	create_default_validation_items(ai_command)
+
+	items = frappe.get_all(
+		"AI Frontend Validation Item",
+		filters={"ai_command": ai_command},
+		fields=["sequence", "item_title", "item_description"],
+		order_by="sequence asc",
+	)
+
+	lines = ["# Frontend Validation Checklist", ""]
+	for item in items:
+		lines.append(f"{item.sequence}. {item.item_title}")
+		if item.item_description:
+			lines.append(f"   - {item.item_description}")
+	checklist_text = "\n".join(lines)
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.frontend_validation_checklist = checklist_text
+		if not command.frontend_validation_status:
+			command.frontend_validation_status = "Not Started"
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	publish_update(ai_command)
+
+	return {"ai_command": ai_command, "items": len(items), "checklist": checklist_text}
+
+
+@frappe.whitelist()
+def get_frontend_validation_items(ai_command):
+	"""Return the checklist items for a command, in sequence order."""
+	return frappe.get_all(
+		"AI Frontend Validation Item",
+		filters={"ai_command": ai_command},
+		fields=["name", "sequence", "item_title", "item_description", "status", "tested_by", "tested_at", "notes"],
+		order_by="sequence asc",
+	)
+
+
+@frappe.whitelist()
+def update_frontend_validation_item(item_name, status, notes=None):
+	"""Update one checklist item's status/notes, then recalculate the parent
+	AI Command's overall frontend_validation_status."""
+
+	def _write():
+		item = frappe.get_doc("AI Frontend Validation Item", item_name)
+		item.status = status
+		if notes is not None:
+			item.notes = notes
+		item.tested_by = frappe.session.user
+		item.tested_at = now_datetime()
+		item.save(ignore_permissions=True)
+		frappe.db.commit()
+		return item
+
+	item = run_with_deadlock_retry(_write)
+
+	ai_command = item.ai_command
+	new_status = _recalculate_frontend_validation_status(ai_command)
+
+	create_audit_log(ai_command, "Frontend Validated", f"{item.item_title}: {status}", step_name=STEP_NAMES["result"])
+
+	publish_update(ai_command)
+
+	return {"name": item.name, "status": item.status, "frontend_validation_status": new_status}
+
+
+@frappe.whitelist()
+def mark_frontend_validation(ai_command, status, notes=None):
+	"""Manually set the OVERALL frontend validation status/notes for a command
+	(independent of per-item statuses) — the dashboard's Mark Frontend Passed/
+	Failed/Blocked buttons."""
+
+	def _write():
+		command = frappe.get_doc("AI Command", ai_command)
+		command.frontend_validation_status = status
+		if notes is not None:
+			command.frontend_validation_notes = notes
+		command.frontend_tested_by = frappe.session.user
+		command.frontend_tested_at = now_datetime()
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	_update_final_result_message_for_validation(ai_command, status)
+
+	create_audit_log(ai_command, "Frontend Validated", f"Overall frontend validation set to {status}", event_details=notes)
+
+	publish_update(ai_command)
+
+	return {"ai_command": ai_command, "frontend_validation_status": status}
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 4: runtime health + consolidated dashboard refresh
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def get_runtime_health(ai_command=None):
+	"""Lightweight liveness check: bench/target path/Claude CLI/bench command
+	availability, plus the last command's status and any live/failed steps."""
+	settings = get_settings()
+	checks = []
+
+	def add_check(label, ok, detail=None):
+		checks.append({"label": label, "ok": bool(ok), "detail": detail})
+
+	bench_path = settings.get("bench_path") or get_bench_path()
+	add_check("Bench Path", bench_path and os.path.isdir(bench_path), bench_path)
+
+	target_app_path = None
+	target_ok = False
+	try:
+		target_app_path = get_target_app_path(settings)
+		target_ok = os.path.isdir(target_app_path)
+	except Exception as e:
+		target_app_path = str(e)
+	add_check("Target App Path", target_ok, target_app_path)
+
+	claude_binary = settings.get("claude_code_command") or "claude"
+	claude_which = run_process(["which", claude_binary], cwd=bench_path, timeout_seconds=15)
+	add_check("Claude CLI", claude_which.get("returncode") == 0, claude_binary)
+
+	bench_which = run_process(["which", "bench"], cwd=bench_path, timeout_seconds=15)
+	add_check("Bench", bench_which.get("returncode") == 0, "bench")
+
+	target_command = ai_command
+	if not target_command:
+		latest = frappe.get_all("AI Command", fields=["name"], order_by="creation desc", limit=1)
+		target_command = latest[0].name if latest else None
+
+	last_status = frappe.db.get_value("AI Command", target_command, "status") if target_command else None
+	add_check("Last Execution", last_status != "Failed", last_status or "No commands yet")
+
+	live_filters = {"is_live": 1}
+	if target_command:
+		live_filters["ai_command"] = target_command
+	live_steps = frappe.get_all("AI Execution Step", filters=live_filters, fields=["name", "step_name", "ai_command"])
+	# Not added via add_check: this is informational (Yes/No), not a pass/fail
+	# dependency check, and the dashboard renders it separately from live_steps.
+
+	failed_filters = {"status": "Failed"}
+	if target_command:
+		failed_filters["ai_command"] = target_command
+	failed_steps = frappe.get_all("AI Execution Step", filters=failed_filters, fields=["name"])
+
+	hard_failures = [c for c in checks if not c["ok"] and c["label"] in ("Bench Path", "Target App Path", "Claude CLI", "Bench")]
+
+	if hard_failures:
+		health_status = "Failed"
+		message = "Critical runtime dependency missing: " + ", ".join(c["label"] for c in hard_failures)
+	elif failed_steps or last_status == "Failed":
+		health_status = "Warning"
+		message = "Last execution reported a failure — review step logs."
+	else:
+		health_status = "Healthy"
+		message = "All runtime checks passed."
+
+	# This is called on every dashboard poll (every few seconds) — only persist
+	# when the health snapshot actually changed, so steady-state polling stops
+	# writing to the AI Command row on every single refresh (a direct source of
+	# concurrent-write/deadlock pressure, since the runtime engine is very
+	# likely writing to that same row at the same time).
+	if target_command:
+		current_status, current_message = frappe.db.get_value(
+			"AI Command", target_command, ["runtime_health_status", "last_runtime_message"]
+		) or (None, None)
+		if current_status != health_status or (current_message or "") != (message or "")[:140]:
+			update_command_runtime_health(target_command, health_status, message)
+
+	return {
+		"health_status": health_status,
+		"message": message,
+		"checks": checks,
+		"live_steps": live_steps,
+		"failed_steps": len(failed_steps),
+		"ai_command": target_command,
+	}
+
+
+@frappe.whitelist()
+def refresh_dashboard(ai_command=None):
+	"""One-call dashboard payload: base command/steps/logs/summary (same as
+	ai_factory.api.get_dashboard_data) plus frontend validation items, runtime
+	health, a compact per-step log summary, active executions, the error summary
+	(if the command has failed), and reference-only test command templates."""
+	data = get_dashboard_data(ai_command)
+	target_command = (data.get("command") or {}).get("name") or ai_command
+
+	data["validation_items"] = get_frontend_validation_items(target_command) if target_command else []
+	data["runtime_health"] = get_runtime_health(target_command)
+	data["step_summary"] = summarize_step_logs(target_command) if target_command else []
+	data["active_executions"] = get_active_executions()
+	data["error_summary"] = summarize_errors(target_command) if target_command else None
+	data["test_command_templates"] = get_test_command_templates()
+
+	return data
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 5: execution locking, cancel, retry
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def cancel_execution(ai_command):
+	"""Request cancellation of a running AI Command. Cooperative only — an
+	already-running subprocess (Claude/Test/Build/Migrate) is never force-killed
+	this wave; the pipeline checks should_cancel() between stages and stops the
+	NEXT one from starting."""
+	settings = get_settings()
+	if not cint(settings.allow_cancel_execution):
+		create_audit_log(ai_command, "Safety Blocked", "Cancel execution blocked — allow_cancel_execution is disabled")
+		frappe.throw("Cancelling execution is disabled in AI Factory Settings")
+
+	command = frappe.get_doc("AI Command", ai_command)
+	if not cint(command.is_running):
+		frappe.throw("This AI Command is not currently running")
+
+	safe_update_command(
+		ai_command,
+		{"cancel_requested": 1, "cancelled_by": frappe.session.user, "cancelled_at": now_datetime()},
+	)
+
+	create_audit_log(ai_command, "Execution Cancelled", f"Cancellation requested by {frappe.session.user}")
+
+	return {"ai_command": ai_command, "cancel_requested": 1}
+
+
+@frappe.whitelist()
+def retry_failed_step(ai_command):
+	"""Retry the AI Command's most recently failed step, then continue the
+	remaining pipeline stages if the retry succeeds. Only supports the resumable
+	stages (Preflight Check, Claude Code Agent, File Change Capture, Test Runner,
+	Build Runner, Migration Runner) — AI CTO Agent is never auto-retried; start a
+	new execution instead if plan generation itself failed."""
+	settings = get_settings()
+	if not cint(settings.allow_retry_failed_step):
+		create_audit_log(ai_command, "Safety Blocked", "Retry blocked — allow_retry_failed_step is disabled")
+		frappe.throw("Retrying failed steps is disabled in AI Factory Settings")
+
+	allowed, lock_message = check_execution_lock(ai_command)
+	if not allowed:
+		create_audit_log(ai_command, "Safety Blocked", lock_message)
+		frappe.throw(EXECUTION_BUSY_MESSAGE)
+
+	failed_step_name = get_failed_step(ai_command)
+	if not failed_step_name:
+		frappe.throw("No failed step found to retry")
+
+	if failed_step_name not in _STEP_NAME_TO_STAGE_KEY:
+		frappe.throw(f"{failed_step_name} cannot be retried directly. Start a new execution instead.")
+
+	def _write_command():
+		# Same double-check-before-acquire as start_development_execution — closes
+		# most of the check/write race window right before is_running flips to 1.
+		allowed, lock_message = check_execution_lock(ai_command)
+		if not allowed:
+			frappe.throw(EXECUTION_BUSY_MESSAGE)
+
+		command = frappe.get_doc("AI Command", ai_command)
+		command.retry_count = cint(command.retry_count) + 1
+		command.cancel_requested = 0
+		command.is_running = 1
+		command.failed_step = ""
+		command.error_summary = ""
+		command.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write_command)
+
+	step_matches = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command, "step_name": failed_step_name},
+		fields=["name"],
+		order_by="creation desc",
+		limit=1,
+	)
+	if step_matches:
+
+		def _write_step():
+			step_doc = frappe.get_doc("AI Execution Step", step_matches[0].name)
+			step_doc.retry_count = cint(step_doc.retry_count) + 1
+			step_doc.status = "Waiting"
+			step_doc.has_error = 0
+			step_doc.error_summary = ""
+			step_doc.save(ignore_permissions=True)
+			frappe.db.commit()
+
+		run_with_deadlock_retry(_write_step)
+
+	# Final Result may still carry a stale Failed status from the original failed
+	# attempt — reset it so the dashboard doesn't show "Failed" while the retry is
+	# actually in progress (mark_ready_for_frontend_testing sets its real outcome
+	# once the retried pipeline finishes).
+	update_step(ai_command, STEP_NAMES["result"], status="Waiting", progress=0, message="Retrying — awaiting new result", append_log=False)
+
+	create_audit_log(ai_command, "Step Retried", f"Retrying {failed_step_name}", step_name=failed_step_name)
+	publish_update(ai_command)
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	job_timeout = max(3600, timeout_seconds * 4 + 900)
+
+	frappe.enqueue(
+		"ai_factory.ai_factory.runtime.rerun_step",
+		queue="long",
+		timeout=job_timeout,
+		enqueue_after_commit=True,
+		ai_command=ai_command,
+		step_name=failed_step_name,
+	)
+
+	return {"ai_command": ai_command, "retrying": failed_step_name}
+
+
+@frappe.whitelist()
+def get_active_executions():
+	"""Return all AI Commands currently marked is_running=1, for the dashboard's
+	active-execution indicator and the Command Center's running-warning banner."""
+	return frappe.get_all(
+		"AI Command",
+		filters={"is_running": 1},
+		fields=["name", "command_title", "status", "execution_mode", "cancel_requested", "started_at"],
+		order_by="started_at desc",
+	)
+
+
+def clear_stale_execution_locks():
+	"""Scheduled safety net (hourly — see hooks.scheduler_events): release
+	AI Command.is_running for any command that's been "running" for far longer
+	than any legitimately configured execution could take — the background
+	worker that owned the lock almost certainly crashed or was killed, so
+	nothing else will ever release it. Every normal finish path already
+	releases the lock itself (mark_ready_for_frontend_testing / _handle_failure
+	/ stop_if_cancel_requested / _release_lock_on_unexpected_error); this only
+	catches the case where none of those ever got to run at all.
+
+	Never touches a command still inside its own configured timeout window: the
+	threshold mirrors (with extra headroom) the job_timeout used when the
+	execution was enqueued, and `modified` keeps advancing throughout a real
+	run (stage transitions, health snapshots, log batches all save the row), so
+	a genuinely active execution's AI Command never goes this long untouched."""
+	settings = get_settings()
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	stale_after_seconds = max(3600, timeout_seconds * 4 + 1800)
+	cutoff = now_datetime() - timedelta(seconds=stale_after_seconds)
+
+	stale = frappe.get_all(
+		"AI Command",
+		filters={"is_running": 1, "modified": ["<", cutoff]},
+		fields=["name"],
+	)
+
+	for row in stale:
+		def _write(name=row.name):
+			doc = frappe.get_doc("AI Command", name)
+			if not cint(doc.is_running):
+				return False
+			doc.status = "Failed"
+			doc.is_running = 0
+			doc.cancel_requested = 0
+			doc.requires_manual_review = 1
+			doc.error_summary = (
+				f"Execution lock cleared automatically after being stuck for over {stale_after_seconds // 60} "
+				"minutes (the background worker running it likely stopped)."
+			)[:1900]
+			doc.save(ignore_permissions=True)
+			frappe.db.commit()
+			return True
+
+		try:
+			if run_with_deadlock_retry(_write):
+				create_audit_log(row.name, "Runtime Error", "Stale execution lock automatically cleared", status="Failed")
+				publish_update(row.name)
+		except Exception:
+			frappe.log_error(title="AI Factory Stale Lock Clear Failed", message=traceback.format_exc()[:4000])
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 5: MVP readiness, audit report, test templates
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def check_mvp_readiness(ai_command=None):
+	"""Run the MVP readiness checklist (system + execution readiness) and, if
+	ai_command is given, save the resulting score onto it."""
+	result = _compute_mvp_readiness()
+	if ai_command:
+		def _write():
+			frappe.db.set_value("AI Command", ai_command, "readiness_score", result["readiness_score"])
+			frappe.db.commit()
+
+		run_with_deadlock_retry(_write)
+	return result
+
+
+@frappe.whitelist()
+def generate_runtime_audit_report(ai_command):
+	"""Build a human-readable audit report (timeline + steps + safety + output
+	summary + errors + readiness score) and save it into AI Command.runtime_audit_report."""
+	command = frappe.get_doc("AI Command", ai_command)
+
+	logs = frappe.get_all(
+		"AI Runtime Audit Log",
+		filters={"ai_command": ai_command},
+		fields=["event_type", "event_message", "step_name", "status", "actor", "timestamp"],
+		order_by="timestamp asc",
+	)
+	timeline = (
+		"\n".join(
+			f"- [{frappe.utils.format_datetime(l.timestamp, 'yyyy-MM-dd HH:mm:ss') if l.timestamp else ''}] "
+			f"{l.event_type}{' (' + l.step_name + ')' if l.step_name else ''}: {l.event_message or ''}"
+			for l in logs
+		)
+		or "(no audit events recorded)"
+	)
+
+	steps = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command},
+		fields=["step_name", "status", "duration_seconds", "retry_count", "has_error"],
+		order_by="creation asc",
+	)
+	steps_text = (
+		"\n".join(
+			f"- {s.step_name}: {s.status} (duration: {s.duration_seconds or 0}s, retries: {s.retry_count or 0}"
+			f"{', ERROR' if s.has_error else ''})"
+			for s in steps
+		)
+		or "(no steps found)"
+	)
+
+	score = calculate_readiness_score(ai_command)
+	settings = get_settings()
+
+	report = f"""# AI Factory Runtime Audit Report
+
+## Execution ID
+{command.name}
+
+## Command
+{command.command_title}
+
+## Target App
+{command.project_app or "(not set)"}
+
+## Execution Mode
+{command.execution_mode or "(not set)"}
+
+## Started At
+{frappe.utils.format_datetime(command.started_at, "yyyy-MM-dd HH:mm:ss") if command.started_at else "(not started)"}
+
+## Completed At
+{frappe.utils.format_datetime(command.completed_at, "yyyy-MM-dd HH:mm:ss") if command.completed_at else "(not completed)"}
+
+## Final Status
+{command.status}
+
+## Timeline
+{timeline}
+
+## Steps
+{steps_text}
+
+## Safety
+- Target app path restricted to: {settings.get("allowed_project_path") or "(not configured)"}
+- Blocked command patterns: {", ".join(BLOCKED_COMMAND_PATTERNS)}
+- Git push: disabled (never invoked)
+- Deployment: disabled (never invoked)
+- Real development: {"enabled" if cint(settings.enable_real_development) else "disabled"}
+
+## Output Summary
+- Files Changed: {_short(command.files_changed, 300)}
+- Test Result: {_short(command.test_result, 300)}
+- Build Result: {_short(command.build_result, 300)}
+- Deployment / Install Result: {_short(command.migrate_result, 300)}
+- Frontend Validation: {command.frontend_validation_status or "Not Started"}
+
+## Errors
+{command.error_summary or "(no errors recorded)"}
+
+## MVP Readiness Score
+{score}%
+"""
+
+	def _write():
+		frappe.db.set_value("AI Command", ai_command, "runtime_audit_report", report)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	publish_update(ai_command)
+
+	return {"ai_command": ai_command, "report": report}
+
+
+@frappe.whitelist()
+def get_test_command_templates():
+	"""Reference-only command templates for the dashboard. Never executed
+	automatically — only via configured settings or an explicit safe method call
+	(run_smoke_test, run_tests, run_build, run_migrate)."""
+	settings = get_settings()
+	site = settings.get("site_name") or detect_site_name() or "[site_name]"
+	return [
+		{"label": "Smoke Test", "command": "bench --site all list-apps"},
+		{"label": "App Test", "command": f"bench --site {site} test-app ai_assistant"},
+		{"label": "Build", "command": "bench build"},
+		{"label": "Migrate", "command": f"bench --site {site} migrate"},
+		{"label": "Clear Cache", "command": f"bench --site {site} clear-cache"},
+		{"label": "Restart", "command": "bench restart"},
+	]
+
+
+@frappe.whitelist()
+def run_smoke_test(ai_command):
+	"""Run AI Factory Settings.smoke_test_command (a manually-triggered, read-only
+	sanity check independent of the main pipeline), streamed into the Test Runner
+	step, saved into test_result."""
+	settings = get_settings()
+
+	smoke_command_text = (settings.get("smoke_test_command") or DEFAULT_TEST_COMMAND).strip()
+	validate_safe_command(smoke_command_text)
+
+	paths = get_target_paths(settings)
+	command_args = shlex.split(smoke_command_text)
+
+	timeout_seconds = cint(settings.command_timeout_seconds) or 900
+	result = stream_process(
+		command_args, cwd=paths["bench_path"], timeout_seconds=timeout_seconds, step_name=STEP_NAMES["test"], ai_command=ai_command
+	)
+
+	output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
+	append_command_result(ai_command, "test_result", f"[Smoke Test]\n{output or '(no output)'}")
+
+	passed = result.get("returncode") == 0 and not result.get("timed_out")
+	create_audit_log(
+		ai_command,
+		"Step Completed" if passed else "Step Failed",
+		f"Smoke test {'passed' if passed else 'failed'}",
+		step_name=STEP_NAMES["test"],
+	)
+
+	if result.get("timed_out"):
+		frappe.throw("Smoke test timed out")
+	if result.get("returncode") != 0:
+		frappe.throw(f"Smoke test exited with code {result.get('returncode')}")
+
+	return {"status": "Completed", "stdout": output}
+
+
+# ---------------------------------------------------------------------------
+# Whitelisted API — Wave 5: MVP testing status
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def mark_mvp_test_status(ai_command, status, notes=None):
+	"""Set AI Command.mvp_test_status/mvp_test_notes. When status=Passed, also
+	records accepted_by/accepted_at and an MVP Accepted audit log."""
+	values = {"mvp_test_status": status}
+	if notes is not None:
+		values["mvp_test_notes"] = notes
+	if status == "Passed":
+		values["accepted_by"] = frappe.session.user
+		values["accepted_at"] = now_datetime()
+
+	safe_update_command(ai_command, values)
+
+	if status == "Passed":
+		create_audit_log(ai_command, "MVP Accepted", f"MVP accepted by {frappe.session.user}", event_details=notes)
+
+	return {"ai_command": ai_command, "mvp_test_status": status}
+
+
+@frappe.whitelist()
+def accept_mvp_result(ai_command, notes=None):
+	"""Convenience wrapper for the dashboard's "Mark MVP Passed" button —
+	equivalent to mark_mvp_test_status(ai_command, "Passed", notes)."""
+	return mark_mvp_test_status(ai_command, "Passed", notes)
+
+
+# ---------------------------------------------------------------------------
+# Stage-key <-> runner/step-name lookup tables (built after all runners exist)
+# ---------------------------------------------------------------------------
+
+_STAGE_KEY_TO_RUNNER = {
+	"preflight": run_preflight_check,
+	"claude": run_controlled_development,
+	"file_capture": capture_file_changes,
+	"test": run_tests,
+	"build": run_build,
+	"migrate": run_migrate,
+}
+
+_STEP_NAME_TO_STAGE_KEY = {
+	STEP_NAMES["preflight"]: "preflight",
+	STEP_NAMES["claude"]: "claude",
+	STEP_NAMES["file_capture"]: "file_capture",
+	STEP_NAMES["test"]: "test",
+	STEP_NAMES["build"]: "build",
+	STEP_NAMES["migrate"]: "migrate",
+}

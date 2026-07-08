@@ -1,0 +1,398 @@
+{
+ "actions": [],
+ "autoname": "format:AI-CMD-{#####}",
+ "creation": "2026-07-06 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "command_title",
+  "project_app",
+  "execution_mode",
+  "column_break_status",
+  "status",
+  "risk_level",
+  "requires_manual_review",
+  "started_at",
+  "completed_at",
+  "section_message",
+  "command_message",
+  "section_plan",
+  "ai_cto_plan",
+  "section_execution_details",
+  "files_changed",
+  "git_diff_summary",
+  "column_break_execution_details",
+  "test_result",
+  "build_result",
+  "migrate_result",
+  "section_result",
+  "final_result",
+  "execution_summary",
+  "section_frontend_validation",
+  "frontend_validation_status",
+  "column_break_frontend_validation",
+  "frontend_tested_by",
+  "frontend_tested_at",
+  "frontend_validation_checklist",
+  "frontend_validation_notes",
+  "section_runtime_health",
+  "runtime_health_status",
+  "column_break_runtime_health",
+  "last_runtime_message",
+  "section_execution_control",
+  "is_running",
+  "cancel_requested",
+  "column_break_execution_control",
+  "cancelled_by",
+  "cancelled_at",
+  "section_error",
+  "failed_step",
+  "retry_count",
+  "column_break_error",
+  "error_summary",
+  "section_mvp",
+  "mvp_test_status",
+  "column_break_mvp",
+  "accepted_by",
+  "accepted_at",
+  "mvp_test_notes",
+  "section_audit",
+  "readiness_score",
+  "runtime_audit_report"
+ ],
+ "fields": [
+  {
+   "fieldname": "command_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Command Title",
+   "reqd": 1
+  },
+  {
+   "default": "ai_assistant",
+   "fieldname": "project_app",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Project App"
+  },
+  {
+   "default": "Development",
+   "fieldname": "execution_mode",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Execution Mode",
+   "options": "Planning Only\nDevelopment\nReview Only\nFull Pipeline"
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nPlanning\nRunning Claude Code\nTesting\nCompleted\nFailed",
+   "reqd": 1
+  },
+  {
+   "default": "Low",
+   "fieldname": "risk_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Risk Level",
+   "options": "Low\nMedium\nHigh\nBlocked"
+  },
+  {
+   "default": "1",
+   "fieldname": "requires_manual_review",
+   "fieldtype": "Check",
+   "label": "Requires Manual Review"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At"
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At"
+  },
+  {
+   "fieldname": "section_message",
+   "fieldtype": "Section Break",
+   "label": "CEO Command"
+  },
+  {
+   "fieldname": "command_message",
+   "fieldtype": "Long Text",
+   "label": "Command Message",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_plan",
+   "fieldtype": "Section Break",
+   "label": "AI CTO Plan"
+  },
+  {
+   "fieldname": "ai_cto_plan",
+   "fieldtype": "Long Text",
+   "label": "AI CTO Plan"
+  },
+  {
+   "fieldname": "section_execution_details",
+   "fieldtype": "Section Break",
+   "label": "Execution Details"
+  },
+  {
+   "fieldname": "files_changed",
+   "fieldtype": "Long Text",
+   "label": "Files Changed"
+  },
+  {
+   "fieldname": "git_diff_summary",
+   "fieldtype": "Long Text",
+   "label": "Git Diff Summary"
+  },
+  {
+   "fieldname": "column_break_execution_details",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "test_result",
+   "fieldtype": "Long Text",
+   "label": "Test Result"
+  },
+  {
+   "fieldname": "build_result",
+   "fieldtype": "Long Text",
+   "label": "Build Result"
+  },
+  {
+   "fieldname": "migrate_result",
+   "fieldtype": "Long Text",
+   "label": "Migrate Result"
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Final Result"
+  },
+  {
+   "fieldname": "final_result",
+   "fieldtype": "Long Text",
+   "label": "Final Result"
+  },
+  {
+   "fieldname": "execution_summary",
+   "fieldtype": "Long Text",
+   "label": "Execution Summary"
+  },
+  {
+   "fieldname": "section_frontend_validation",
+   "fieldtype": "Section Break",
+   "label": "Frontend Validation"
+  },
+  {
+   "default": "Not Started",
+   "fieldname": "frontend_validation_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Frontend Validation Status",
+   "options": "Not Started\nIn Progress\nPassed\nFailed\nBlocked"
+  },
+  {
+   "fieldname": "column_break_frontend_validation",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "frontend_tested_by",
+   "fieldtype": "Link",
+   "label": "Frontend Tested By",
+   "options": "User"
+  },
+  {
+   "fieldname": "frontend_tested_at",
+   "fieldtype": "Datetime",
+   "label": "Frontend Tested At"
+  },
+  {
+   "fieldname": "frontend_validation_checklist",
+   "fieldtype": "Long Text",
+   "label": "Frontend Validation Checklist"
+  },
+  {
+   "fieldname": "frontend_validation_notes",
+   "fieldtype": "Long Text",
+   "label": "Frontend Validation Notes"
+  },
+  {
+   "fieldname": "section_runtime_health",
+   "fieldtype": "Section Break",
+   "label": "Runtime Health"
+  },
+  {
+   "default": "Unknown",
+   "fieldname": "runtime_health_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Runtime Health Status",
+   "options": "Unknown\nHealthy\nWarning\nFailed"
+  },
+  {
+   "fieldname": "column_break_runtime_health",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_runtime_message",
+   "fieldtype": "Small Text",
+   "label": "Last Runtime Message"
+  },
+  {
+   "fieldname": "section_execution_control",
+   "fieldtype": "Section Break",
+   "label": "Execution Control"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_running",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Running"
+  },
+  {
+   "default": "0",
+   "fieldname": "cancel_requested",
+   "fieldtype": "Check",
+   "label": "Cancel Requested"
+  },
+  {
+   "fieldname": "column_break_execution_control",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "cancelled_by",
+   "fieldtype": "Link",
+   "label": "Cancelled By",
+   "options": "User"
+  },
+  {
+   "fieldname": "cancelled_at",
+   "fieldtype": "Datetime",
+   "label": "Cancelled At"
+  },
+  {
+   "fieldname": "section_error",
+   "fieldtype": "Section Break",
+   "label": "Error Tracking"
+  },
+  {
+   "fieldname": "failed_step",
+   "fieldtype": "Data",
+   "label": "Failed Step"
+  },
+  {
+   "default": "0",
+   "fieldname": "retry_count",
+   "fieldtype": "Int",
+   "label": "Retry Count"
+  },
+  {
+   "fieldname": "column_break_error",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "error_summary",
+   "fieldtype": "Long Text",
+   "label": "Error Summary"
+  },
+  {
+   "fieldname": "section_mvp",
+   "fieldtype": "Section Break",
+   "label": "MVP Testing"
+  },
+  {
+   "default": "Not Tested",
+   "fieldname": "mvp_test_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "MVP Test Status",
+   "options": "Not Tested\nTesting\nPassed\nFailed\nBlocked"
+  },
+  {
+   "fieldname": "column_break_mvp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "accepted_by",
+   "fieldtype": "Link",
+   "label": "Accepted By",
+   "options": "User"
+  },
+  {
+   "fieldname": "accepted_at",
+   "fieldtype": "Datetime",
+   "label": "Accepted At"
+  },
+  {
+   "fieldname": "mvp_test_notes",
+   "fieldtype": "Long Text",
+   "label": "MVP Test Notes"
+  },
+  {
+   "fieldname": "section_audit",
+   "fieldtype": "Section Break",
+   "label": "Runtime Audit"
+  },
+  {
+   "fieldname": "readiness_score",
+   "fieldtype": "Percent",
+   "label": "Readiness Score"
+  },
+  {
+   "fieldname": "runtime_audit_report",
+   "fieldtype": "Long Text",
+   "label": "Runtime Audit Report"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-08 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Command",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

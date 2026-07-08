@@ -1,0 +1,198 @@
+{
+ "actions": [],
+ "autoname": "format:AI-STEP-{#####}",
+ "creation": "2026-07-06 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "ai_command",
+  "step_name",
+  "agent_name",
+  "column_break_step",
+  "status",
+  "progress",
+  "is_live",
+  "has_error",
+  "started_at",
+  "completed_at",
+  "duration_seconds",
+  "column_break_live",
+  "log_line_count",
+  "last_log_at",
+  "retry_count",
+  "can_retry",
+  "can_cancel",
+  "exit_code",
+  "section_message",
+  "current_message",
+  "error_summary",
+  "section_log",
+  "log_output"
+ ],
+ "fields": [
+  {
+   "fieldname": "ai_command",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "AI Command",
+   "options": "AI Command",
+   "reqd": 1
+  },
+  {
+   "fieldname": "step_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Step Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "agent_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Agent Name"
+  },
+  {
+   "fieldname": "column_break_step",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Waiting",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Waiting\nRunning\nCompleted\nFailed\nSkipped",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "progress",
+   "fieldtype": "Percent",
+   "label": "Progress"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_live",
+   "fieldtype": "Check",
+   "label": "Is Live"
+  },
+  {
+   "default": "0",
+   "fieldname": "has_error",
+   "fieldtype": "Check",
+   "label": "Has Error"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At"
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At"
+  },
+  {
+   "fieldname": "duration_seconds",
+   "fieldtype": "Int",
+   "label": "Duration (seconds)"
+  },
+  {
+   "fieldname": "column_break_live",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "log_line_count",
+   "fieldtype": "Int",
+   "label": "Log Line Count"
+  },
+  {
+   "fieldname": "last_log_at",
+   "fieldtype": "Datetime",
+   "label": "Last Log At"
+  },
+  {
+   "default": "0",
+   "fieldname": "retry_count",
+   "fieldtype": "Int",
+   "label": "Retry Count"
+  },
+  {
+   "default": "1",
+   "fieldname": "can_retry",
+   "fieldtype": "Check",
+   "label": "Can Retry"
+  },
+  {
+   "default": "1",
+   "fieldname": "can_cancel",
+   "fieldtype": "Check",
+   "label": "Can Cancel"
+  },
+  {
+   "fieldname": "exit_code",
+   "fieldtype": "Int",
+   "label": "Exit Code"
+  },
+  {
+   "fieldname": "section_message",
+   "fieldtype": "Section Break",
+   "label": "Current Message"
+  },
+  {
+   "fieldname": "current_message",
+   "fieldtype": "Small Text",
+   "label": "Current Message"
+  },
+  {
+   "fieldname": "error_summary",
+   "fieldtype": "Small Text",
+   "label": "Error Summary"
+  },
+  {
+   "fieldname": "section_log",
+   "fieldtype": "Section Break",
+   "label": "Log Output"
+  },
+  {
+   "fieldname": "log_output",
+   "fieldtype": "Long Text",
+   "label": "Log Output"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-06 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Execution Step",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
