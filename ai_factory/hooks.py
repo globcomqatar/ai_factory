@@ -156,9 +156,15 @@ page_js = {
 # stuck far longer than any legitimate execution could take (background worker
 # crashed) — see ai_factory.ai_factory.runtime.clear_stale_execution_locks for
 # the safety margin. Never touches a still-legitimately-running execution.
+#
+# Agent Certification & Readiness (15.1.9): sweep certifications whose
+# expires_at has passed into Expired — see
+# ai_factory.ai_factory.certification.expire_old_certifications. Idempotent;
+# never touches an already Expired/Revoked record.
 scheduler_events = {
 	"hourly": [
 		"ai_factory.ai_factory.runtime.clear_stale_execution_locks",
+		"ai_factory.ai_factory.certification.expire_old_certifications",
 	],
 }
 

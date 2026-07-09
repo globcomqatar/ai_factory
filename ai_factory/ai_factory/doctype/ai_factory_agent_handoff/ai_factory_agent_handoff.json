@@ -1,0 +1,277 @@
+{
+ "actions": [],
+ "autoname": "field:handoff_code",
+ "creation": "2026-07-13 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "handoff_title",
+  "handoff_code",
+  "column_break_identity",
+  "execution_id",
+  "project_app",
+  "section_agents",
+  "from_agent",
+  "from_agent_code",
+  "from_role",
+  "column_break_agents",
+  "to_agent",
+  "to_agent_code",
+  "to_role",
+  "section_classification",
+  "handoff_type",
+  "handoff_status",
+  "column_break_classification",
+  "priority",
+  "is_active",
+  "section_content",
+  "summary",
+  "details",
+  "expected_output",
+  "acceptance_criteria",
+  "section_resolution",
+  "blocker_reason",
+  "column_break_resolution",
+  "rejection_reason",
+  "section_timeline",
+  "sent_at",
+  "accepted_at",
+  "completed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "handoff_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Handoff Title",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. planning_to_development_ai_cto_agent_a1b2c3d4. Used as the record name.",
+   "fieldname": "handoff_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Handoff Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "AI Command name this handoff came from, if any. Plain text, not a Link — a handoff should stay readable/useful even if the originating AI Command is later deleted.",
+   "fieldname": "execution_id",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Execution ID"
+  },
+  {
+   "fieldname": "project_app",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project App"
+  },
+  {
+   "fieldname": "section_agents",
+   "fieldtype": "Section Break",
+   "label": "From / To"
+  },
+  {
+   "fieldname": "from_agent",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "From Agent",
+   "options": "AI Factory Agent"
+  },
+  {
+   "description": "Set directly by ai_factory.ai_factory.handoffs helpers — not fetched from Agent, so a handoff stays readable even if the Agent record is later renamed/removed.",
+   "fieldname": "from_agent_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "From Agent Code"
+  },
+  {
+   "fieldname": "from_role",
+   "fieldtype": "Data",
+   "label": "From Role"
+  },
+  {
+   "fieldname": "column_break_agents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "to_agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "To Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "description": "Set directly by ai_factory.ai_factory.handoffs helpers — not fetched from Agent, same reasoning as From Agent Code.",
+   "fieldname": "to_agent_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "To Agent Code"
+  },
+  {
+   "fieldname": "to_role",
+   "fieldtype": "Data",
+   "label": "To Role"
+  },
+  {
+   "fieldname": "section_classification",
+   "fieldtype": "Section Break",
+   "label": "Classification"
+  },
+  {
+   "fieldname": "handoff_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Handoff Type",
+   "options": "Planning to Development\nDevelopment to Review\nReview to Development\nReview to Deployment\nDeployment to Knowledge\nDevelopment to Knowledge\nEscalation\nClarification\nBlocker\nGeneral",
+   "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "handoff_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Handoff Status",
+   "options": "Draft\nSent\nAccepted\nRejected\nCompleted\nBlocked\nCancelled",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_classification",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Medium",
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Priority",
+   "options": "Low\nMedium\nHigh\nCritical",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "section_content",
+   "fieldtype": "Section Break",
+   "label": "Content"
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Small Text",
+   "label": "Summary",
+   "reqd": 1
+  },
+  {
+   "fieldname": "details",
+   "fieldtype": "Text Editor",
+   "label": "Details"
+  },
+  {
+   "fieldname": "expected_output",
+   "fieldtype": "Text Editor",
+   "label": "Expected Output"
+  },
+  {
+   "fieldname": "acceptance_criteria",
+   "fieldtype": "Text Editor",
+   "label": "Acceptance Criteria"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_resolution",
+   "fieldtype": "Section Break",
+   "label": "Resolution"
+  },
+  {
+   "fieldname": "blocker_reason",
+   "fieldtype": "Small Text",
+   "label": "Blocker Reason"
+  },
+  {
+   "fieldname": "column_break_resolution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rejection_reason",
+   "fieldtype": "Small Text",
+   "label": "Rejection Reason"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_timeline",
+   "fieldtype": "Section Break",
+   "label": "Timeline"
+  },
+  {
+   "fieldname": "sent_at",
+   "fieldtype": "Datetime",
+   "label": "Sent At"
+  },
+  {
+   "fieldname": "accepted_at",
+   "fieldtype": "Datetime",
+   "label": "Accepted At"
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-13 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Handoff",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

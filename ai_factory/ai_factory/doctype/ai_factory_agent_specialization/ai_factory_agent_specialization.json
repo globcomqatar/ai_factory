@@ -1,0 +1,218 @@
+{
+ "actions": [],
+ "autoname": "format:SPEC-{#####}",
+ "creation": "2026-07-14 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "agent",
+  "agent_code",
+  "column_break_identity",
+  "specialization_name",
+  "specialization_code",
+  "section_classification",
+  "specialization_category",
+  "specialization_level",
+  "column_break_classification",
+  "confidence_score",
+  "is_primary_specialization",
+  "is_active",
+  "section_evidence",
+  "evidence_count",
+  "successful_assignments",
+  "failed_assignments",
+  "column_break_evidence",
+  "review_pass_count",
+  "review_fail_count",
+  "last_evidence_at",
+  "section_notes",
+  "source_summary",
+  "learning_notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "description": "Set directly by ai_factory.ai_factory.specialization helpers — not fetched from Agent, so a specialization stays readable even if the Agent record is later renamed/removed.",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Agent Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "specialization_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Specialization Name",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. frappe_backend. Not globally unique by itself — see the 'no duplicate active agent + specialization_code' validation rule instead.",
+   "fieldname": "specialization_code",
+   "fieldtype": "Data",
+   "label": "Specialization Code",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_classification",
+   "fieldtype": "Section Break",
+   "label": "Classification"
+  },
+  {
+   "fieldname": "specialization_category",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Specialization Category",
+   "options": "Frappe DocTypes\nFrappe Backend\nFrappe Frontend\nFrappe Reports\nFrappe Dashboards\nERPNext Customization\nERPCloud Applications\nTesting\nReview\nDeployment\nGit\nSecurity\nPerformance\nDocumentation\nKnowledge\nProject Management",
+   "reqd": 1
+  },
+  {
+   "default": "Beginner",
+   "fieldname": "specialization_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Specialization Level",
+   "options": "Beginner\nDeveloping\nSkilled\nAdvanced\nExpert",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_classification",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "confidence_score",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Confidence Score"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_primary_specialization",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Primary Specialization"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_evidence",
+   "fieldtype": "Section Break",
+   "label": "Evidence"
+  },
+  {
+   "default": "0",
+   "fieldname": "evidence_count",
+   "fieldtype": "Int",
+   "label": "Evidence Count",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "successful_assignments",
+   "fieldtype": "Int",
+   "label": "Successful Assignments",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "failed_assignments",
+   "fieldtype": "Int",
+   "label": "Failed Assignments",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_evidence",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "review_pass_count",
+   "fieldtype": "Int",
+   "label": "Review Pass Count",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "review_fail_count",
+   "fieldtype": "Int",
+   "label": "Review Fail Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_evidence_at",
+   "fieldtype": "Datetime",
+   "label": "Last Evidence At",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_notes",
+   "fieldtype": "Section Break",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "source_summary",
+   "fieldtype": "Small Text",
+   "label": "Source Summary"
+  },
+  {
+   "fieldname": "learning_notes",
+   "fieldtype": "Text Editor",
+   "label": "Learning Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-14 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Specialization",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

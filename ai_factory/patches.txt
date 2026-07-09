@@ -4,3 +4,13 @@
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
+ai_factory.patches.v15_1.seed_default_agents
+ai_factory.patches.v15_1.apply_default_agent_role_profiles
+ai_factory.patches.v15_1.seed_default_prompt_templates
+ai_factory.patches.v15_1.seed_default_skills
+ai_factory.patches.v15_1.seed_default_tools
+ai_factory.patches.v15_1.seed_default_agent_skills_and_tools
+ai_factory.patches.v15_1.seed_default_agent_kpis
+ai_factory.patches.v15_1.seed_default_agent_specializations
+ai_factory.patches.v15_1.seed_default_agent_certifications
+ai_factory.patches.v15_1.refresh_agent_certification_data

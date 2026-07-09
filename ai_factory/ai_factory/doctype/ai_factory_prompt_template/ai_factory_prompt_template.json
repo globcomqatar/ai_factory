@@ -1,0 +1,162 @@
+{
+ "actions": [],
+ "autoname": "field:template_code",
+ "creation": "2026-07-10 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "template_name",
+  "template_code",
+  "column_break_identity",
+  "template_type",
+  "target_agent",
+  "description",
+  "section_body",
+  "prompt_body",
+  "required_context_keys",
+  "output_format",
+  "safety_rules",
+  "section_status",
+  "is_default",
+  "is_active",
+  "column_break_status",
+  "template_version"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "template_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Template Name",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. frappe_backend_engineer_development_prompt. Used as the record name.",
+   "fieldname": "template_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Template Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "template_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Template Type",
+   "options": "Agent System Prompt\nDevelopment Prompt\nReview Prompt\nTest Prompt\nDeployment Prompt\nKnowledge Prompt",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Target Agent",
+   "options": "AI Factory Agent"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "fieldname": "section_body",
+   "fieldtype": "Section Break",
+   "label": "Prompt Body"
+  },
+  {
+   "fieldname": "prompt_body",
+   "fieldtype": "Text Editor",
+   "label": "Prompt Body",
+   "reqd": 1
+  },
+  {
+   "collapsible": 1,
+   "description": "Reference only for now (Phase 2.1 foundation) — not yet enforced against runtime context.",
+   "fieldname": "required_context_keys",
+   "fieldtype": "Text Editor",
+   "label": "Required Context Keys"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "output_format",
+   "fieldtype": "Text Editor",
+   "label": "Output Format"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "safety_rules",
+   "fieldtype": "Text Editor",
+   "label": "Safety Rules"
+  },
+  {
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Status"
+  },
+  {
+   "default": "0",
+   "description": "Only one default+active template is allowed per Template Type + Target Agent.",
+   "fieldname": "is_default",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Default"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1.0.0",
+   "fieldname": "template_version",
+   "fieldtype": "Data",
+   "label": "Template Version"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-10 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Prompt Template",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,196 @@
+{
+ "actions": [],
+ "autoname": "field:learning_code",
+ "creation": "2026-07-14 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "learning_title",
+  "learning_code",
+  "column_break_identity",
+  "agent",
+  "agent_code",
+  "section_context",
+  "project_app",
+  "execution_id",
+  "column_break_context",
+  "learning_type",
+  "specialization_category",
+  "section_content",
+  "summary",
+  "details",
+  "evidence_reference",
+  "section_scoring",
+  "impact_score",
+  "is_positive",
+  "column_break_scoring",
+  "is_active",
+  "created_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "learning_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Learning Title",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. successful_assignment_frappe_backend_engineer_a1b2c3d4. Used as the record name.",
+   "fieldname": "learning_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Learning Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "description": "Set directly by ai_factory.ai_factory.specialization helpers — not fetched from Agent, same reasoning as AI Factory Agent Specialization/Memory/Handoff.",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Agent Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_context",
+   "fieldtype": "Section Break",
+   "label": "Context"
+  },
+  {
+   "fieldname": "project_app",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Project App"
+  },
+  {
+   "description": "AI Command name this event came from, if any. Plain text, not a Link — an event should stay readable/useful even if the originating AI Command is later deleted.",
+   "fieldname": "execution_id",
+   "fieldtype": "Data",
+   "label": "Execution ID"
+  },
+  {
+   "fieldname": "column_break_context",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "learning_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Learning Type",
+   "options": "Successful Assignment\nFailed Assignment\nReview Passed\nReview Failed\nDeployment Success\nDeployment Failed\nMemory Created\nHandoff Completed\nHandoff Blocked\nTool Used\nSkill Verified\nManual Learning",
+   "reqd": 1
+  },
+  {
+   "fieldname": "specialization_category",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Specialization Category",
+   "options": "Frappe DocTypes\nFrappe Backend\nFrappe Frontend\nFrappe Reports\nFrappe Dashboards\nERPNext Customization\nERPCloud Applications\nTesting\nReview\nDeployment\nGit\nSecurity\nPerformance\nDocumentation\nKnowledge\nProject Management",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_content",
+   "fieldtype": "Section Break",
+   "label": "Content"
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Small Text",
+   "label": "Summary",
+   "reqd": 1
+  },
+  {
+   "fieldname": "details",
+   "fieldtype": "Text Editor",
+   "label": "Details"
+  },
+  {
+   "fieldname": "evidence_reference",
+   "fieldtype": "Data",
+   "label": "Evidence Reference"
+  },
+  {
+   "fieldname": "section_scoring",
+   "fieldtype": "Section Break",
+   "label": "Scoring"
+  },
+  {
+   "default": "1",
+   "fieldname": "impact_score",
+   "fieldtype": "Int",
+   "label": "Impact Score"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_positive",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Positive"
+  },
+  {
+   "fieldname": "column_break_scoring",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "created_at",
+   "fieldtype": "Datetime",
+   "label": "Created At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-14 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Learning Event",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

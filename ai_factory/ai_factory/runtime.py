@@ -31,6 +31,92 @@ checklist, a runtime audit report, reference-only test command templates, a
 manually-triggered smoke test, and final MVP acceptance tracking. No new
 architecture and no loosened safety — same target-path restriction, same
 blocked-command list, same enable_real_development gate.
+
+15.1.3 scope: run_controlled_development now selects a Builder agent for the
+execution (ai_factory.ai_factory.assignments.select_claude_code_agent_code —
+prefers an explicit "Claude Code Agent" record, then a frontend/report
+specialist if the CEO command clearly calls for one, else Frappe Backend
+Engineer) and sends Claude a role-based prompt compiled from that agent's
+identity/permissions/guidelines plus its default Development Prompt template
+(ai_factory.ai_factory.prompts.compile_agent_prompt), instead of the old flat
+template. The runtime's own strict_rules are still always appended, and a
+prompt-compilation failure or a fully-unavailable agent fails the step with a
+friendly message (PROMPT_COMPILE_FAILED_MESSAGE) rather than a raw traceback.
+No Work Order Engine, no change to execution modes, no change to any other
+stage.
+
+15.1.4 scope: every execution now (re)creates its own AI Factory Agent Memory
+record at the finish line (_safe_create_memory_from_execution, called from
+_safe_generate_audit_report before the report itself is generated — see
+ai_factory.ai_factory.memory.create_memory_from_execution), and
+compile_agent_prompt now folds up to 5 relevant, sanitized memory summaries
+into the Builder's compiled prompt. No Knowledge Engine, no Project Registry,
+no change to any pipeline stage's own behavior — this only adds a
+"remember/recall" layer around the existing prompt compiler and finish line.
+
+15.1.5 scope: compile_agent_prompt now also folds the Builder agent's active
+skills/tools (ai_factory.ai_factory.skills — a new registry of what each
+agent is good at and allowed to touch) into the compiled prompt, and
+refresh_dashboard exposes a rolled-up skills/tools summary. No Work Order
+Engine, no Multi-Agent Orchestrator, no change to any pipeline stage's own
+behavior — this module itself only gained the one new import and the one new
+refresh_dashboard key; the registry and its seeding live entirely in
+ai_factory.ai_factory.skills.
+
+15.1.6 scope: refresh_dashboard also exposes a rolled-up agent performance
+summary (ai_factory.ai_factory.kpi.get_agent_performance_summary — top
+performers, agents needing attention, overall success rate, total completed/
+failed assignments), and generate_runtime_audit_report gained a new "Agent
+Performance" section (KPI updated true/false, grade and success rate after
+execution, for the execution's Builder agent). KPI recalculation itself is
+triggered entirely by ai_factory_agent_assignment.py's on_update hook, not by
+this module — no pipeline stage here was changed to know KPIs exist.
+
+15.1.7 scope: run_controlled_development and run_tests now also create an
+AI Factory Agent Handoff at 3 of the pipeline's existing transitions (AI CTO
+Agent -> Builder, Builder -> Review & Test Agent, Review & Test Agent ->
+Deployment Agent — see ai_factory.ai_factory.handoffs.create_agent_handoff),
+and _safe_generate_audit_report creates the 4th (Deployment Agent ->
+Knowledge Engineer) at the execution finish line. These are tracking records
+only — every call is a plain, already-defensive create that never raises,
+never gates the next stage from starting, and never requires acceptance for
+the pipeline to proceed. refresh_dashboard also exposes the latest 5 active
+handoffs system-wide (get_recent_handoffs), and generate_runtime_audit_report
+gained a new "Agent Handoffs" section (created/completed/blocked/rejected
+counts + a short list, see get_execution_handoff_summary).
+
+15.1.8 scope: run_tests and run_migrate now also create a learning event on
+each of their outcomes (Review Passed/Failed, Deployment Success/Failed —
+see ai_factory.ai_factory.specialization.create_learning_event); the other 4
+learning-event triggers (Successful/Failed Assignment, Handoff Completed/
+Blocked) live entirely in ai_factory_agent_assignment.py's and handoffs.py's
+own lifecycle hooks, not in this module. Every call is a plain,
+already-defensive create that never raises and never gates anything.
+refresh_dashboard also exposes a rolled-up learning/specialization summary
+(get_specialization_dashboard_summary), and generate_runtime_audit_report
+gained a new "Agent Learning" section (events created/specializations
+updated/top specialization affected, see get_execution_learning_summary).
+
+15.1.9 scope: run_controlled_development now consults
+ai_factory.ai_factory.certification.check_agent_readiness_for_assignment
+right after the Builder agent is resolved — the pipeline's first genuine
+blocking gate, deliberately conservative: an agent with no certification
+record at all always passes (Phase 1 compatibility); only a real
+certification_status of Failed/Revoked actually blocks the step, with a
+friendly message instead of a raw traceback. refresh_dashboard also exposes
+a rolled-up certification/readiness summary
+(get_certification_dashboard_summary), and generate_runtime_audit_report
+gained a new "Agent Certification" section (status/readiness level/score +
+an explicit Warning/Block line for the execution's Builder agent).
+
+15.1.10 scope: content/data only — no new pipeline behavior. The default
+agents' professional identity fields (description, responsibilities,
+system_prompt, guidelines, allowed/blocked tools) are populated by
+ai_factory.ai_factory.role_profiles, which every existing prompt-compiler
+block already read except `description` (now added to
+build_agent_identity_block — see ai_factory.ai_factory.prompts). This
+module itself only gained the one new refresh_dashboard key
+(role_profile_summary, see get_role_profile_dashboard_summary).
 """
 
 import logging
@@ -44,9 +130,42 @@ import traceback
 from datetime import timedelta
 
 import frappe
-from frappe.utils import cint, get_bench_path, get_datetime, now_datetime
+from frappe.utils import cint, flt, get_bench_path, get_datetime, now_datetime
 
+from ai_factory import __version__ as ai_factory_version
 from ai_factory.api import STEP_FIELDS, get_dashboard_data
+from ai_factory.ai_factory.agents import get_agent_by_code
+from ai_factory.ai_factory.assignments import (
+	assign_default_agents_for_execution,
+	create_agent_assignment,
+	get_execution_agent_assignments,
+	select_claude_code_agent_code,
+	update_agent_assignment_status,
+)
+from ai_factory.ai_factory.certification import (
+	check_agent_readiness_for_assignment,
+	get_agent_certification_status,
+	get_certification_dashboard_summary,
+)
+from ai_factory.ai_factory.handoffs import (
+	HANDOFF_SUMMARY_DEVELOPMENT_TO_REVIEW,
+	HANDOFF_SUMMARY_PLANNING_TO_DEVELOPMENT,
+	HANDOFF_SUMMARY_REVIEW_TO_DEPLOYMENT,
+	create_agent_handoff,
+	create_execution_finish_handoff,
+	get_execution_handoff_summary,
+	get_recent_handoffs,
+)
+from ai_factory.ai_factory.kpi import get_agent_kpi, get_agent_performance_summary
+from ai_factory.ai_factory.memory import create_memory_from_execution, get_relevant_agent_memories
+from ai_factory.ai_factory.prompts import compile_agent_prompt, get_default_prompt_template
+from ai_factory.ai_factory.role_profiles import get_role_profile_dashboard_summary
+from ai_factory.ai_factory.skills import get_skills_tools_summary
+from ai_factory.ai_factory.specialization import (
+	create_learning_event,
+	get_execution_learning_summary,
+	get_specialization_dashboard_summary,
+)
 from ai_factory.utils.db_retry import run_with_deadlock_retry
 
 # How recently the exact same audit-log event (command/type/message/step/
@@ -146,32 +265,23 @@ AI CTO Plan:
 {plan}
 """
 
-CLAUDE_DEV_PROMPT_TEMPLATE = """You are Claude Code working inside a Frappe/ERPNext Docker bench.
+# 15.1.3: run_controlled_development no longer formats a flat template here —
+# it compiles a role-based prompt via ai_factory.ai_factory.prompts.compile_agent_prompt
+# for whichever agent ai_factory.ai_factory.assignments.select_claude_code_agent_code
+# resolves, then appends the CEO command, AI CTO plan, and BASE_STRICT_RULES below.
+# If prompt compilation fails, this is the friendly message shown instead of a
+# raw traceback — the technical detail still goes to frappe.log_error.
+PROMPT_COMPILE_FAILED_MESSAGE = (
+	"Agent prompt could not be compiled. Please check Agent and Prompt Template configuration."
+)
 
-Target App:
-{target_app}
-
-Allowed Working Directory:
-{target_app_path}
-
-Strict Rules:
-{strict_rules}
-
-CEO Command:
-{command_title}
-{command_message}
-
-AI CTO Plan:
-{plan}
-
-Expected Output:
-1. Files changed
-2. What was implemented
-3. Any migrations required
-4. Any build required
-5. Suggested frontend test steps
-6. Risks or manual review notes
-"""
+# 15.1.9 — Agent Certification & Readiness (spec section 6): shown instead
+# of a raw traceback when check_agent_readiness_for_assignment blocks the
+# selected Builder agent (certification_status Failed/Revoked). The real
+# reason (which agent, which status) still goes to frappe.log_error.
+AGENT_NOT_CERTIFIED_MESSAGE = (
+	"Selected agent is not certified for assignment. Please review its Agent Certification record."
+)
 
 BASE_STRICT_RULES = [
 	"Modify only files inside the target app path.",
@@ -747,13 +857,51 @@ def publish_update(ai_command):
 	return data
 
 
+def _safe_create_memory_from_execution(ai_command):
+	"""15.1.4: best-effort "remember how this execution went" hook, called
+	right before the audit report is (re)generated so the report's Agent
+	Memory section reflects whatever was just created. Own try/except,
+	independent of the report generation that follows — a memory-creation
+	problem must never block the audit report, and vice versa.
+	create_memory_from_execution is already internally defensive (never
+	raises), so this is a second, redundant safety net rather than the only
+	one."""
+	try:
+		create_memory_from_execution(ai_command)
+	except Exception:
+		frappe.log_error(title="AI Factory Execution Memory Failed", message=traceback.format_exc()[:4000])
+
+
+def _safe_create_handoff_from_execution(ai_command):
+	"""15.1.7: best-effort Deployment Agent -> Knowledge Engineer handoff at
+	the execution finish line (spec section 5D) — own try/except, independent
+	of memory creation and report generation, since a handoff-creation
+	problem must never block either. create_execution_finish_handoff is
+	already internally defensive (never raises), so this is a second,
+	redundant safety net, matching _safe_create_memory_from_execution."""
+	try:
+		create_execution_finish_handoff(ai_command)
+	except Exception:
+		frappe.log_error(title="AI Factory Execution Handoff Failed", message=traceback.format_exc()[:4000])
+
+
 def _safe_generate_audit_report(ai_command):
 	"""15.0.17: generate (or refresh) the runtime audit report at every
 	execution finish line — success, failure, or cancel — instead of only on
 	an explicit "Generate Audit Report" click. Wrapped so a report-generation
 	problem can never itself break (or re-fail) an otherwise-already-finished
 	execution; generate_runtime_audit_report is still directly callable on
-	its own for an on-demand refresh."""
+	its own for an on-demand refresh.
+
+	15.1.4: also (re)creates this execution's Agent Memory record first (see
+	_safe_create_memory_from_execution), so the report generated right after
+	can accurately show whether a memory was created.
+
+	15.1.7: also (re)creates this execution's Deployment Agent -> Knowledge
+	Engineer handoff (see _safe_create_handoff_from_execution) before the
+	report, so the report's Agent Handoffs section reflects it too."""
+	_safe_create_memory_from_execution(ai_command)
+	_safe_create_handoff_from_execution(ai_command)
 	try:
 		generate_runtime_audit_report(ai_command)
 	except Exception:
@@ -1626,9 +1774,14 @@ def _run_pipeline_from_stage_body(ai_command, start_stage="preflight"):
 		if stop_if_cancel_requested(ai_command, STEP_NAMES["claude"]):
 			return
 		try:
-			run_controlled_development(ai_command)
+			claude_result = run_controlled_development(ai_command)
 		except Exception:
 			_handle_failure(ai_command, STEP_NAMES["claude"], traceback.format_exc())
+			return
+		# run_controlled_development already called _handle_failure itself (with a
+		# friendly message, not a raw traceback) for a prompt-compilation failure —
+		# see PROMPT_COMPILE_FAILED_MESSAGE — so stop here rather than re-handling.
+		if (claude_result or {}).get("status") == "Failed":
 			return
 
 	if start_index <= STAGE_ORDER.index("file_capture"):
@@ -1758,6 +1911,12 @@ def _rerun_step_body(ai_command, step_name):
 				update_step(ai_command, STEP_NAMES[skip_key], status="Skipped", progress=0, message="Not applicable for Plan Only mode")
 			mark_ready_for_frontend_testing(ai_command)
 			return True
+
+	# run_controlled_development already called _handle_failure itself (with a
+	# friendly message, not a raw traceback) for a prompt-compilation failure —
+	# see PROMPT_COMPILE_FAILED_MESSAGE — so stop here rather than re-handling.
+	if key == "claude" and (result or {}).get("status") == "Failed":
+		return False
 
 	next_index = STAGE_ORDER.index(key) + 1
 	if next_index < len(STAGE_ORDER):
@@ -2172,6 +2331,24 @@ def start_development_execution(ai_command, execution_mode=None):
 
 	create_audit_log(ai_command, "Execution Started", f"Execution started in {resolved_execution_mode} mode")
 
+	# 15.1.1: assignment-tracking only — records which AI Factory Agent is
+	# notionally responsible for each pipeline stage on this execution. Never
+	# allowed to block or affect the actual pipeline below: assign_default_agents_for_execution
+	# already never raises on its own, but this is wrapped anyway since
+	# nothing about starting the real execution may depend on it succeeding.
+	try:
+		command_info = frappe.db.get_value(
+			"AI Command", ai_command, ["project_app", "command_title", "command_message"], as_dict=True
+		) or {}
+		assign_default_agents_for_execution(
+			ai_command,
+			command_info.get("project_app"),
+			command_title=command_info.get("command_title"),
+			command_message=command_info.get("command_message"),
+		)
+	except Exception:
+		frappe.log_error(title="AI Factory Agent Assignment Failed", message=traceback.format_exc()[:4000])
+
 	update_step(ai_command, STEP_NAMES["cto"], status="Running", progress=10, message="Starting AI CTO planning...")
 
 	timeout_seconds = cint(settings.command_timeout_seconds) or 900
@@ -2258,10 +2435,76 @@ def run_preflight_check(ai_command):
 	return {"passed": passed, "problems": problems, "target_app_path": target_app_path, "site_name": site_name}
 
 
+def _select_builder_assignment(ai_command, command):
+	"""Resolve (assignment_name, agent_code) for this execution's Builder role,
+	preferring the assignment already created at execution start (see
+	start_development_execution) so the two always agree. Re-validates that
+	assignment's agent is still active — an agent disabled after the
+	assignment was created falls back through select_claude_code_agent_code's
+	normal chain (down to Frappe Backend Engineer). There is always at most
+	one Builder assignment per execution: if the fallback resolves to a
+	different agent than the existing assignment, that assignment is
+	re-pointed to the new agent in place rather than leaving the stale one
+	behind and creating a second Builder record (which would make later
+	lookups — the audit report, a subsequent retry — ambiguous about which
+	one reflects what actually ran). If no assignment exists yet (e.g. a
+	legacy command, or assignment creation failed at start) one is created
+	now via create_agent_assignment. Returns (None, None) only if no active
+	agent exists anywhere in the chain — callers must treat that as fatal,
+	not proceed with no agent."""
+	builder_assignment = next(
+		(a for a in get_execution_agent_assignments(ai_command) if a.role_in_execution == "Builder"),
+		None,
+	)
+
+	agent_code = builder_assignment.agent_code if builder_assignment else None
+	if agent_code and not get_agent_by_code(agent_code):
+		agent_code = None
+
+	if not agent_code:
+		agent_code = select_claude_code_agent_code(command.command_title, command.command_message)
+
+	if not agent_code:
+		return None, None
+
+	if not builder_assignment:
+		return create_agent_assignment(ai_command, command.project_app, agent_code, "Builder"), agent_code
+
+	if builder_assignment.agent_code == agent_code:
+		return builder_assignment.name, agent_code
+
+	# The originally assigned agent is no longer active — re-point this
+	# execution's one Builder assignment to the newly resolved agent instead
+	# of creating a second Builder record for the same execution.
+	try:
+		agent = get_agent_by_code(agent_code)
+		doc = frappe.get_doc("AI Factory Agent Assignment", builder_assignment.name)
+		doc.agent = agent["name"]
+		doc.assignment_status = "Assigned"
+		doc.started_at = None
+		doc.completed_at = None
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+		return doc.name, agent_code
+	except Exception:
+		frappe.log_error(title="AI Factory Agent Assignment Failed", message=traceback.format_exc()[:4000])
+		return None, agent_code
+
+
 @frappe.whitelist()
 def run_controlled_development(ai_command):
 	"""Run Claude Code (streamed) against the target app path only, gated by
-	enable_real_development for any mode that isn't Plan Only / Read Only."""
+	enable_real_development for any mode that isn't Plan Only / Read Only.
+
+	15.1.3: sends a role-based prompt compiled for this execution's Builder
+	agent (see _select_builder_assignment / compile_agent_prompt) instead of
+	a flat template, and tracks that agent's AI Factory Agent Assignment
+	through Working -> Completed/Failed. A prompt-compilation failure or a
+	fully-unavailable agent fails this step with PROMPT_COMPILE_FAILED_MESSAGE
+	(returning {"status": "Failed"} after calling _handle_failure directly, so
+	callers must stop the pipeline on that status — see
+	_run_pipeline_from_stage_body / _rerun_step_body) rather than raising a raw
+	traceback into the generic per-stage exception handler."""
 	settings = get_settings()
 	command = frappe.get_doc("AI Command", ai_command)
 	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
@@ -2297,14 +2540,94 @@ def run_controlled_development(ai_command):
 	if mode_flags.get("read_only"):
 		strict_rules.insert(0, READ_ONLY_RULE)
 
-	prompt = CLAUDE_DEV_PROMPT_TEMPLATE.format(
-		target_app=paths["target_app_name"],
-		target_app_path=paths["target_app_path"],
-		strict_rules="\n".join(f"- {r}" for r in strict_rules),
-		command_title=command.command_title,
-		command_message=command.command_message,
-		plan=command.ai_cto_plan or "(no plan available)",
+	assignment_name, agent_code = _select_builder_assignment(ai_command, command)
+
+	if not agent_code:
+		frappe.log_error(
+			title="AI Factory Prompt Compilation Failed",
+			message=f"No active agent available (including Frappe Backend Engineer fallback) for execution {ai_command}",
+		)
+		_handle_failure(ai_command, STEP_NAMES["claude"], PROMPT_COMPILE_FAILED_MESSAGE)
+		return {"status": "Failed"}
+
+	agent_record = get_agent_by_code(agent_code)
+	agent_name = agent_record["agent_name"] if agent_record else agent_code
+	prompt_template_used = None
+
+	# 15.1.9 — Agent Certification & Readiness (spec section 6): only ever
+	# blocks when a real certification record explicitly says Failed/Revoked
+	# — an agent with no certification data yet always passes (Phase 1
+	# compatibility). This is the one place in the pipeline this gate is
+	# consulted; nothing else about the pipeline changes.
+	readiness_allowed, readiness_reason = check_agent_readiness_for_assignment(agent_code)
+	if not readiness_allowed:
+		frappe.log_error(title="AI Factory Agent Readiness Blocked", message=readiness_reason or f"agent_code={agent_code}")
+		_handle_failure(ai_command, STEP_NAMES["claude"], readiness_reason or AGENT_NOT_CERTIFIED_MESSAGE)
+		return {"status": "Failed"}
+
+	# 15.1.7 — Agent Collaboration & Handoffs (spec 5A): AI CTO Agent has
+	# planned, and a Builder agent is now selected — record the handoff
+	# regardless of whether prompt compilation/Claude execution itself later
+	# succeeds. Tracking only; never gates or pauses this step.
+	create_agent_handoff(
+		execution_id=ai_command,
+		project_app=paths["target_app_name"],
+		from_agent_code="ai_cto_agent",
+		to_agent_code=agent_code,
+		handoff_type="Planning to Development",
+		summary=HANDOFF_SUMMARY_PLANNING_TO_DEVELOPMENT,
 	)
+
+	try:
+		if not agent_record:
+			raise RuntimeError(f"Agent '{agent_code}' is not active")
+
+		template = get_default_prompt_template(agent_code, "Development Prompt")
+		prompt_template_used = template.template_code if template else None
+
+		context = {
+			"execution_id": ai_command,
+			"project_app": paths["target_app_name"],
+			"execution_mode": execution_mode,
+			"target_path": paths["target_app_path"],
+			"current_version": ai_factory_version,
+			"command": command.command_title or "",
+			"pipeline_step": STEP_NAMES["claude"],
+			"assigned_role": "Builder",
+			"selected_agent_code": agent_code,
+		}
+
+		compiled_prompt = compile_agent_prompt(agent_code, context=context, template_type="Development Prompt")
+		if not compiled_prompt:
+			raise RuntimeError(f"compile_agent_prompt returned no prompt for agent_code={agent_code}")
+	except Exception:
+		frappe.log_error(title="AI Factory Prompt Compilation Failed", message=traceback.format_exc()[:4000])
+		if assignment_name:
+			update_agent_assignment_status(
+				assignment_name,
+				"Failed",
+				error_message=PROMPT_COMPILE_FAILED_MESSAGE,
+				timeline_message=f"{agent_name} failed Claude Code execution",
+			)
+		_handle_failure(ai_command, STEP_NAMES["claude"], PROMPT_COMPILE_FAILED_MESSAGE)
+		return {"status": "Failed"}
+
+	prompt = (
+		compiled_prompt
+		+ f"\n\n## CEO Command\n\n{command.command_title or ''}\n{command.command_message or ''}"
+		+ f"\n\n## AI CTO Plan\n\n{command.ai_cto_plan or '(no plan available)'}"
+		+ "\n\n## Runtime Safety Rules\n\n"
+		+ "\n".join(f"- {r}" for r in strict_rules)
+	)
+
+	if assignment_name:
+		update_agent_assignment_status(
+			assignment_name,
+			"Working",
+			timeline_message=f"Claude Code executing as {agent_name}",
+			prompt_template_used=prompt_template_used,
+			compiled_prompt_generated=True,
+		)
 
 	timeout_seconds = cint(settings.command_timeout_seconds) or 900
 
@@ -2340,12 +2663,53 @@ def run_controlled_development(ai_command):
 		)
 
 	if result.get("timed_out"):
+		if assignment_name:
+			update_agent_assignment_status(
+				assignment_name,
+				"Failed",
+				error_message="Claude Code execution timed out",
+				timeline_message=f"{agent_name} failed Claude Code execution",
+			)
 		frappe.throw("Claude Code execution timed out")
 
 	if result.get("returncode") != 0:
+		if assignment_name:
+			update_agent_assignment_status(
+				assignment_name,
+				"Failed",
+				error_message=f"Claude Code exited with code {result.get('returncode')}",
+				timeline_message=f"{agent_name} failed Claude Code execution",
+			)
 		frappe.throw(f"Claude Code exited with code {result.get('returncode')}")
 
-	return {"status": "Completed"}
+	if assignment_name:
+		update_agent_assignment_status(
+			assignment_name,
+			"Completed",
+			summary=f"Claude Code completed as {agent_name}",
+			output=_short(result.get("stdout"), 4000),
+			timeline_message=f"{agent_name} completed Claude Code execution",
+		)
+
+	# 15.1.7 — Agent Collaboration & Handoffs (spec 5B): the Builder finished
+	# — hand off to Review & Test Agent. Tracking only; never gates the next
+	# stage from starting.
+	create_agent_handoff(
+		execution_id=ai_command,
+		project_app=paths["target_app_name"],
+		from_agent_code=agent_code,
+		to_agent_code="review_test_agent",
+		handoff_type="Development to Review",
+		summary=HANDOFF_SUMMARY_DEVELOPMENT_TO_REVIEW,
+	)
+
+	return {
+		"status": "Completed",
+		"selected_agent_code": agent_code,
+		"selected_agent_name": agent_name,
+		"prompt_template_used": prompt_template_used,
+		"compiled_prompt_generated": True,
+	}
 
 
 @frappe.whitelist()
@@ -2417,11 +2781,58 @@ def run_tests(ai_command):
 	output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
 	append_command_result(ai_command, "test_result", output or "(no output)")
 
+	test_project_app = frappe.db.get_value("AI Command", ai_command, "project_app")
+
 	if result.get("timed_out"):
+		create_learning_event(
+			agent_code="review_test_agent",
+			learning_type="Review Failed",
+			specialization_category="Testing",
+			summary="Test Runner timed out",
+			project_app=test_project_app,
+			execution_id=ai_command,
+			is_positive=False,
+		)
 		frappe.throw("Test command timed out")
 
 	if result.get("returncode") != 0:
+		create_learning_event(
+			agent_code="review_test_agent",
+			learning_type="Review Failed",
+			specialization_category="Testing",
+			summary="Test Runner failed",
+			project_app=test_project_app,
+			execution_id=ai_command,
+			is_positive=False,
+		)
 		frappe.throw(f"Test command exited with code {result.get('returncode')}")
+
+	# 15.1.8 — Agent Learning & Specialization (spec 5C): tests passed —
+	# positive learning signal for Review & Test Agent's Testing
+	# specialization. Tracking only; never gates anything.
+	create_learning_event(
+		agent_code="review_test_agent",
+		learning_type="Review Passed",
+		specialization_category="Testing",
+		summary="Test Runner passed",
+		project_app=test_project_app,
+		execution_id=ai_command,
+		is_positive=True,
+	)
+
+	# 15.1.7 — Agent Collaboration & Handoffs (spec 5C): Review & Test Agent's
+	# work (File Change Capture + Test Runner) is done — hand off to
+	# Deployment Agent. Tracking only; never gates Build/Migrate from
+	# running, and fires regardless of whether this execution's mode actually
+	# builds/migrates afterward.
+	create_agent_handoff(
+		execution_id=ai_command,
+		project_app=test_project_app,
+		from_agent_code="review_test_agent",
+		to_agent_code="deployment_agent",
+		handoff_type="Review to Deployment",
+		summary=HANDOFF_SUMMARY_REVIEW_TO_DEPLOYMENT,
+	)
 
 	return {"status": "Completed", "stdout": output}
 
@@ -2639,10 +3050,41 @@ def run_migrate(ai_command):
 	append_command_result(ai_command, "migrate_result", output or "(no output)")
 
 	if result.get("timed_out"):
+		create_learning_event(
+			agent_code="deployment_agent",
+			learning_type="Deployment Failed",
+			specialization_category="Deployment",
+			summary="Migration Runner timed out",
+			project_app=command.project_app,
+			execution_id=ai_command,
+			is_positive=False,
+		)
 		frappe.throw("Migrate command timed out")
 
 	if result.get("returncode") != 0:
+		create_learning_event(
+			agent_code="deployment_agent",
+			learning_type="Deployment Failed",
+			specialization_category="Deployment",
+			summary="Migration Runner failed",
+			project_app=command.project_app,
+			execution_id=ai_command,
+			is_positive=False,
+		)
 		frappe.throw(f"Migrate command exited with code {result.get('returncode')}")
+
+	# 15.1.8 — Agent Learning & Specialization (spec 5E): migration succeeded
+	# — positive learning signal for Deployment Agent's Deployment
+	# specialization. Tracking only; never gates anything.
+	create_learning_event(
+		agent_code="deployment_agent",
+		learning_type="Deployment Success",
+		specialization_category="Deployment",
+		summary="Migration Runner succeeded",
+		project_app=command.project_app,
+		execution_id=ai_command,
+		is_positive=True,
+	)
 
 	return {"status": "Completed", "stdout": output}
 
@@ -2965,7 +3407,16 @@ def refresh_dashboard(ai_command=None):
 	"""One-call dashboard payload: base command/steps/logs/summary (same as
 	ai_factory.api.get_dashboard_data) plus frontend validation items, runtime
 	health, a compact per-step log summary, active executions, the error summary
-	(if the command has failed), and reference-only test command templates."""
+	(if the command has failed), reference-only test command templates, this
+	execution's agent assignments, the latest active Agent Memory records
+	(system-wide, not scoped to target_command — see get_relevant_agent_memories),
+	a rolled-up skills/tools registry summary (see get_skills_tools_summary),
+	a rolled-up agent performance summary (see get_agent_performance_summary),
+	the latest active Agent Handoffs (see get_recent_handoffs), a rolled-up
+	learning/specialization summary (see get_specialization_dashboard_summary),
+	a rolled-up certification/readiness summary (see
+	get_certification_dashboard_summary), and a rolled-up role-profile
+	completeness summary (see get_role_profile_dashboard_summary)."""
 	data = get_dashboard_data(ai_command)
 	target_command = (data.get("command") or {}).get("name") or ai_command
 
@@ -2975,6 +3426,34 @@ def refresh_dashboard(ai_command=None):
 	data["active_executions"] = get_active_executions()
 	data["error_summary"] = summarize_errors(target_command) if target_command else None
 	data["test_command_templates"] = get_test_command_templates()
+	data["agent_assignments"] = get_execution_agent_assignments(target_command) if target_command else []
+	# 15.1.4 — latest active memories overall (not scoped to target_command),
+	# same "recent highlights" convention as recent_commands/active_executions.
+	data["agent_memories"] = get_relevant_agent_memories(limit=5)
+	# 15.1.5 — rolled-up counts only (see get_skills_tools_summary's own
+	# docstring for why it's permission-agnostic); never raw skill/tool rows.
+	data["skills_tools_summary"] = get_skills_tools_summary()
+	# 15.1.6 — rolled-up counts + top/attention agent lists only (see
+	# get_agent_performance_summary's own docstring for why it's
+	# permission-agnostic); never a raw AI Factory Agent KPI listing.
+	data["agent_performance_summary"] = get_agent_performance_summary()
+	# 15.1.7 — latest active handoffs overall (not scoped to target_command),
+	# same "recent highlights" convention as agent_memories above.
+	data["agent_handoffs"] = get_recent_handoffs(limit=5)
+	# 15.1.8 — rolled-up counts + top/improved/low-confidence agent lists
+	# only (see get_specialization_dashboard_summary's own docstring for why
+	# it's permission-agnostic); never a raw Specialization/Learning Event
+	# listing.
+	data["specialization_summary"] = get_specialization_dashboard_summary()
+	# 15.1.9 — rolled-up counts + latest readiness checks only (see
+	# get_certification_dashboard_summary's own docstring for why it's
+	# permission-agnostic); never a raw Certification/Readiness Check
+	# listing.
+	data["certification_summary"] = get_certification_dashboard_summary()
+	# 15.1.10 — rolled-up counts only (see get_role_profile_dashboard_summary's
+	# own docstring for why it's permission-agnostic); never a raw agent
+	# listing.
+	data["role_profile_summary"] = get_role_profile_dashboard_summary()
 
 	return data
 
@@ -3213,6 +3692,128 @@ def generate_runtime_audit_report(ai_command):
 		or "(no steps found)"
 	)
 
+	assignments = get_execution_agent_assignments(ai_command)
+	assignments_text = (
+		"\n".join(
+			f"- {a.agent_name} — {a.role_in_execution or '(no role)'}: {a.assignment_status}" for a in assignments
+		)
+		or "(no agent assignments recorded)"
+	)
+
+	# 15.1.3 — role-based Claude Code execution: which agent Claude ran as
+	# for the Builder role, whether a prompt actually got compiled for it,
+	# and how that step/assignment finished. Debug-only: this never stores
+	# the full compiled prompt text, only the resolved template's code.
+	builder_assignment = next((a for a in assignments if a.role_in_execution == "Builder"), None)
+	claude_step_status = next((s.status for s in steps if s.step_name == STEP_NAMES["claude"]), "(not run)")
+	if builder_assignment:
+		claude_execution_text = (
+			f"- Selected Agent Code: {builder_assignment.agent_code or '(none)'}\n"
+			f"- Selected Agent Name: {builder_assignment.agent_name or '(none)'}\n"
+			f"- Prompt Template Used: {builder_assignment.prompt_template_used or '(none — identity/permissions only)'}\n"
+			f"- Compiled Prompt Generated: {'true' if cint(builder_assignment.compiled_prompt_generated) else 'false'}\n"
+			f"- Claude Code Execution Status: {claude_step_status}\n"
+			f"- Assignment Status: {builder_assignment.assignment_status}"
+		)
+	else:
+		claude_execution_text = "(no Builder agent assignment recorded for this execution)"
+
+	# 15.1.4 — Agent Memory & Runtime Context Foundation. Looked up fresh here
+	# rather than passed in, so this reports the truth regardless of whether
+	# _safe_create_memory_from_execution ran moments ago or this report is a
+	# manual on-demand refresh long after the execution finished.
+	memory_match = frappe.get_all(
+		"AI Factory Agent Memory",
+		filters={"execution_id": ai_command},
+		fields=["name", "memory_type"],
+		order_by="creation desc",
+		limit=1,
+	)
+	memory_created = bool(memory_match)
+	memory_reference = memory_match[0].name if memory_match else None
+	memory_text = (
+		f"- Memory Created: true\n- Memory Reference: {memory_reference}"
+		if memory_created
+		else "- Memory Created: false\n- Memory Reference: (none)"
+	)
+
+	# 15.1.6 — Agent Performance & KPIs. Looked up fresh here (not passed
+	# through in-process state), same convention as the Agent Memory section
+	# above — this reports the truth whether the KPI recalculation triggered
+	# moments ago by the Builder assignment's on_update hook, or this report
+	# is a manual on-demand refresh long after the execution finished.
+	agent_kpi = get_agent_kpi(builder_assignment.agent_code, "All Time") if builder_assignment and builder_assignment.agent_code else None
+	agent_performance_text = (
+		f"- Agent KPI Updated: {'true' if agent_kpi else 'false'}\n"
+		f"- Performance Grade After Execution: {agent_kpi.get('performance_grade') if agent_kpi else '(not rated yet)'}\n"
+		f"- Success Rate After Execution: {flt(agent_kpi.get('success_rate')) if agent_kpi else 0}%"
+	)
+
+	# 15.1.7 — Agent Collaboration & Handoffs. Looked up fresh here, same
+	# convention as the Agent Memory/Agent Performance sections above.
+	handoff_summary = get_execution_handoff_summary(ai_command)
+	handoffs_list_text = (
+		"\n".join(
+			f"- {h.handoff_type}: {h.get('from_agent_name') or 'System'} -> {h.get('to_agent_name')} "
+			f"({h.handoff_status}, {h.priority}) — {h.summary}"
+			for h in handoff_summary["handoffs"]
+		)
+		or "(no handoffs recorded)"
+	)
+	handoffs_text = (
+		f"- Handoffs Created: {handoff_summary['handoffs_created']}\n"
+		f"- Handoffs Completed: {handoff_summary['handoffs_completed']}\n"
+		f"- Blocked Handoffs: {handoff_summary['blocked_handoffs']}\n"
+		f"- Rejected Handoffs: {handoff_summary['rejected_handoffs']}\n\n"
+		f"{handoffs_list_text}"
+	)
+
+	# 15.1.8 — Agent Learning & Specialization. Looked up fresh here, same
+	# convention as the Agent Memory/Performance/Handoffs sections above.
+	learning_summary = get_execution_learning_summary(ai_command)
+	top_specialization = learning_summary.get("top_specialization_affected")
+	learning_text = (
+		f"- Learning Events Created: {learning_summary['learning_events_created']}\n"
+		f"- Updated Specializations: {learning_summary['updated_specializations']}\n"
+		f"- Top Specialization Affected: "
+		+ (
+			f"{top_specialization['agent_code']} — {top_specialization['specialization_category']} "
+			f"({top_specialization['event_count']} event(s))"
+			if top_specialization
+			else "(none)"
+		)
+	)
+
+	# 15.1.9 — Agent Certification & Readiness. Looked up fresh here, same
+	# convention as the Agent Performance section above — this reports the
+	# Builder agent's certification as it stands right now, not a snapshot
+	# taken earlier in the pipeline.
+	builder_certification = (
+		get_agent_certification_status(builder_assignment.agent_code) if builder_assignment and builder_assignment.agent_code else None
+	)
+	if not builder_certification:
+		certification_warning = "None (no certification data yet — Phase 1 compatibility)"
+		certification_text = (
+			"- Certification Status: (not certified yet)\n"
+			"- Readiness Level: (not certified yet)\n"
+			"- Certification Score: 0%\n"
+			f"- Warning/Block: {certification_warning}"
+		)
+	else:
+		cert_status = builder_certification.get("certification_status")
+		if cert_status in ("Failed", "Revoked"):
+			certification_warning = f"BLOCKED — certification status is {cert_status}"
+		elif cert_status == "Certified with Conditions":
+			certification_warning = "Conditions apply — see certification record"
+		else:
+			certification_warning = "None"
+		certification_text = (
+			f"- Certification Status: {cert_status}\n"
+			f"- Readiness Level: {builder_certification.get('readiness_level')}\n"
+			f"- Certification Score: {flt(builder_certification.get('certification_score'))}%\n"
+			f"- Warning/Block: {certification_warning}"
+		)
+
 	score = calculate_readiness_score(ai_command)
 	settings = get_settings()
 
@@ -3244,6 +3845,27 @@ def generate_runtime_audit_report(ai_command):
 
 ## Steps
 {steps_text}
+
+## Agent Assignments
+{assignments_text}
+
+## Claude Code Execution
+{claude_execution_text}
+
+## Agent Memory
+{memory_text}
+
+## Agent Performance
+{agent_performance_text}
+
+## Agent Handoffs
+{handoffs_text}
+
+## Agent Learning
+{learning_text}
+
+## Agent Certification
+{certification_text}
 
 ## Safety
 - Target app path restricted to: {settings.get("allowed_project_path") or "(not configured)"}

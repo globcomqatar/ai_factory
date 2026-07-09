@@ -8,6 +8,11 @@ ai_factory.SIDEBAR_NAV = [
 	{ key: "dashboard", label: "Dashboard", icon: "fa-line-chart", route: "ai-factory-dashboard" },
 	{ key: "command-center", label: "Command Center", icon: "fa-terminal", route: "ai-command-center" },
 	{ key: "ai-command", label: "AI Command", icon: "fa-bolt", route: "List/AI Command" },
+	// Agent Architecture Foundation (15.1.0) — System Manager only. The
+	// DocType's own permissions already block anyone else from reading it;
+	// `roles` here just keeps the sidebar from linking normal users to a
+	// list view they'd immediately be denied access to.
+	{ key: "ai-factory-agent", label: "AI Agents", icon: "fa-users", route: "List/AI Factory Agent", roles: ["System Manager"] },
 	{ key: "settings", label: "Settings", icon: "fa-cog", route: "Form/AI Factory Settings" },
 ];
 
@@ -29,13 +34,17 @@ ai_factory.detect_font_awesome = function () {
 };
 
 ai_factory.render_ai_factory_sidebar = function (active_page) {
-	const nav_html = ai_factory.SIDEBAR_NAV.map(
-		(item) => `
+	const nav_html = ai_factory.SIDEBAR_NAV.filter(
+		(item) => !item.roles || item.roles.some((role) => frappe.user_roles.includes(role))
+	)
+		.map(
+			(item) => `
 			<a class="sidebar-link ${item.key === active_page ? "active" : ""}" data-route="${item.route}">
 				<i class="fa ${item.icon}"></i><span>${__(item.label)}</span>
 			</a>
 		`
-	).join("");
+		)
+		.join("");
 
 	const user_fullname = frappe.session.user_fullname || frappe.session.user || "User";
 	const user_role = (frappe.user_roles || [])[0] || "";

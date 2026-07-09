@@ -1,0 +1,202 @@
+{
+ "actions": [],
+ "autoname": "format:ASSIGN-{#####}",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_assignment",
+  "execution_id",
+  "project_app",
+  "column_break_assignment",
+  "agent",
+  "agent_code",
+  "division",
+  "section_role",
+  "role_in_execution",
+  "assignment_status",
+  "is_active",
+  "column_break_role",
+  "assigned_at",
+  "started_at",
+  "completed_at",
+  "section_prompt_compilation",
+  "prompt_template_used",
+  "compiled_prompt_generated",
+  "section_output",
+  "summary",
+  "output",
+  "error_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_assignment",
+   "fieldtype": "Section Break",
+   "label": "Assignment"
+  },
+  {
+   "fieldname": "execution_id",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Execution",
+   "options": "AI Command",
+   "reqd": 1
+  },
+  {
+   "fieldname": "project_app",
+   "fieldtype": "Data",
+   "label": "Project App"
+  },
+  {
+   "fieldname": "column_break_assignment",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "agent.agent_code",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "label": "Agent Code",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "agent.division",
+   "fieldname": "division",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Division",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_role",
+   "fieldtype": "Section Break",
+   "label": "Role & Status"
+  },
+  {
+   "fieldname": "role_in_execution",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Role In Execution",
+   "options": "Planner\nBuilder\nReviewer\nTester\nDeployer\nKnowledge\nCoordinator"
+  },
+  {
+   "default": "Assigned",
+   "fieldname": "assignment_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Assignment Status",
+   "options": "Assigned\nWorking\nCompleted\nFailed\nSkipped"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "column_break_role",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assigned_at",
+   "fieldtype": "Datetime",
+   "label": "Assigned At"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At"
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At"
+  },
+  {
+   "fieldname": "section_prompt_compilation",
+   "fieldtype": "Section Break",
+   "label": "Prompt Compilation",
+   "collapsible": 1
+  },
+  {
+   "description": "Template Code of the AI Factory Prompt Template resolved for this assignment's Development Prompt, if any.",
+   "fieldname": "prompt_template_used",
+   "fieldtype": "Data",
+   "label": "Prompt Template Used",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Set once ai_factory.ai_factory.prompts.compile_agent_prompt successfully produced a prompt for this assignment.",
+   "fieldname": "compiled_prompt_generated",
+   "fieldtype": "Check",
+   "label": "Compiled Prompt Generated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_output",
+   "fieldtype": "Section Break",
+   "label": "Output",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Small Text",
+   "label": "Summary"
+  },
+  {
+   "fieldname": "output",
+   "fieldtype": "Text Editor",
+   "label": "Output"
+  },
+  {
+   "fieldname": "error_message",
+   "fieldtype": "Small Text",
+   "label": "Error Message"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Assignment",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -91,6 +91,21 @@ const AI_FACTORY_STATUS_COLORS = {
 	"Not Started": "gray",
 	"In Progress": "blue",
 	"Not Tested": "gray",
+	// Agent Assignment statuses (15.1.1) — Completed/Failed/Skipped already covered above.
+	Assigned: "gray",
+	Working: "blue",
+	// Agent Handoff statuses (15.1.7) — Draft/Completed/Blocked already covered above.
+	Sent: "blue",
+	Accepted: "green",
+	Rejected: "red",
+	Cancelled: "gray",
+	// Agent Certification statuses (15.1.9) — Draft/Failed/Passed/Warning
+	// already covered above.
+	Certified: "green",
+	"Certified with Conditions": "orange",
+	"In Review": "blue",
+	Expired: "gray",
+	Revoked: "red",
 };
 
 const AI_FACTORY_LOG_TABS = [
@@ -234,6 +249,65 @@ ai_factory.Dashboard = class Dashboard {
 								</span>
 							</div>
 							<div class="af-pipeline"></div>
+						</div>
+
+						<div class="af-card af-agent-assignments-card">
+							<div class="af-card-title">${__("Agent Assignments")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-agent-assignments-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-agent-memory-card">
+							<div class="af-card-title">${__("Agent Memory")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-agent-memory-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-skills-tools-card">
+							<div class="af-card-title">${__("Agent Skills & Tools")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-skills-tools-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-agent-performance-card">
+							<div class="af-card-title">${__("Agent Performance")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-agent-performance-summary"></div>
+								<div class="af-agent-performance-lists"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-agent-handoffs-card">
+							<div class="af-card-title">${__("Agent Handoffs")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-agent-handoffs-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-agent-learning-card">
+							<div class="af-card-title">${__("Agent Learning & Specialization")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-agent-learning-summary"></div>
+								<div class="af-agent-learning-lists"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-agent-certification-card">
+							<div class="af-card-title">${__("Agent Certification & Readiness")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-agent-certification-summary"></div>
+								<div class="af-agent-certification-checks"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-role-profile-card">
+							<div class="af-card-title">${__("Agent Role Profiles")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-role-profile-body"></div>
+							</div>
 						</div>
 
 						<details class="af-card ai-cto-plan-card">
@@ -635,6 +709,14 @@ ai_factory.Dashboard = class Dashboard {
 		this.render_manual_review_banner(data.command);
 		this.render_cto_plan(data.command);
 		this.renderPipeline(data.steps || []);
+		this.renderAgentAssignments(data.agent_assignments || []);
+		this.renderAgentMemory(data.agent_memories || []);
+		this.renderSkillsToolsSummary(data.skills_tools_summary);
+		this.renderAgentPerformance(data.agent_performance_summary);
+		this.renderAgentHandoffs(data.agent_handoffs || []);
+		this.renderAgentLearning(data.specialization_summary);
+		this.renderAgentCertification(data.certification_summary, data.skills_tools_summary);
+		this.renderRoleProfiles(data.role_profile_summary);
 		this.renderLiveLogs(data);
 		this.render_execution_summary_rows(data.command);
 		this.renderProgressSummary(ai_factory_compute_stage_summary(data.steps || []));
@@ -1108,6 +1190,430 @@ ai_factory.Dashboard = class Dashboard {
 					</tr>
 				</thead>
 				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
+	// 15.1.1 — Agent Assignment Foundation. Assignment-tracking display only:
+	// who was assigned to the current execution and their status, nothing
+	// interactive. Backend never requires this to render for the pipeline
+	// itself to work (see ai_factory.ai_factory.assignments).
+	renderAgentAssignments(assignments) {
+		const $body = this.$wrapper.find(".af-agent-assignments-body");
+
+		if (!assignments || !assignments.length) {
+			$body.html(`<div class="af-empty-state">${__("No agent assignments for this execution yet")}</div>`);
+			return;
+		}
+
+		const rows = assignments
+			.map(
+				(a) => `
+					<tr>
+						<td>${frappe.utils.escape_html(a.agent_name || a.agent_code || a.agent || "—")}</td>
+						<td>${frappe.utils.escape_html(a.role_in_execution || "—")}</td>
+						<td>${this.renderStatusBadge(a.assignment_status)}</td>
+						<td>${frappe.utils.escape_html(a.division || "—")}</td>
+					</tr>
+				`
+			)
+			.join("");
+
+		$body.html(`
+			<table class="af-table">
+				<thead>
+					<tr>
+						<th>${__("Agent Name")}</th>
+						<th>${__("Role")}</th>
+						<th>${__("Status")}</th>
+						<th>${__("Division")}</th>
+					</tr>
+				</thead>
+				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
+	// 15.1.4 — Agent Memory & Runtime Context Foundation. Simple, read-only
+	// display of the latest 5 active memories system-wide (not scoped to the
+	// currently viewed execution — see runtime.refresh_dashboard). Nothing
+	// interactive, no new Dashboard layout — one more small card, same shape
+	// as Agent Assignments above.
+	renderAgentMemory(memories) {
+		const $body = this.$wrapper.find(".af-agent-memory-body");
+
+		if (!memories || !memories.length) {
+			$body.html(`<div class="af-empty-state">${__("No relevant agent memory found")}</div>`);
+			return;
+		}
+
+		const rows = memories
+			.map(
+				(m) => `
+					<tr>
+						<td>${frappe.utils.escape_html(m.memory_title || "—")}</td>
+						<td>${frappe.utils.escape_html(m.project_app || "—")}</td>
+						<td>${frappe.utils.escape_html(m.agent_name || m.agent_code || "—")}</td>
+						<td>${frappe.utils.escape_html(m.memory_type || "—")}</td>
+						<td>${frappe.utils.escape_html(m.memory_priority || "—")}</td>
+					</tr>
+				`
+			)
+			.join("");
+
+		$body.html(`
+			<table class="af-table">
+				<thead>
+					<tr>
+						<th>${__("Memory Title")}</th>
+						<th>${__("Project App")}</th>
+						<th>${__("Agent")}</th>
+						<th>${__("Type")}</th>
+						<th>${__("Priority")}</th>
+					</tr>
+				</thead>
+				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
+	// 15.1.5 — Agent Skills & Tool Registry. Rolled-up counts only (see
+	// ai_factory.ai_factory.skills.get_skills_tools_summary) — never a raw
+	// skill/tool listing here, matching that registry's System-Manager-only
+	// permissions. Nothing interactive, no new Dashboard layout.
+	renderSkillsToolsSummary(summary) {
+		const $body = this.$wrapper.find(".af-skills-tools-body");
+
+		if (!summary) {
+			$body.html(`<div class="af-empty-state">${__("No skills/tools data available")}</div>`);
+			return;
+		}
+
+		// 15.1.11 fix: "Agents With Verified Skills" removed from this card —
+		// the default seed never sets is_verified, so this always read a
+		// misleading 0 on a fresh install. "Agents With Skills" (a more
+		// useful, always-accurate number) now lives on the Agent
+		// Certification & Readiness card instead (see renderAgentCertification)
+		// — showing it here too would just recreate the "duplicate metric"
+		// problem this same release fixes elsewhere. agents_with_verified_skills
+		// is still returned by get_skills_tools_summary for any future
+		// Agent-Management-specific view; it's simply not rendered on the
+		// main dashboard.
+		$body.html(`
+			<table class="af-table">
+				<tbody>
+					<tr>
+						<td>${__("Total Active Skills")}</td>
+						<td>${frappe.utils.escape_html(String(summary.total_active_skills ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("Total Active Tools")}</td>
+						<td>${frappe.utils.escape_html(String(summary.total_active_tools ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("High-Risk Tools Requiring Approval")}</td>
+						<td>${frappe.utils.escape_html(String(summary.high_risk_tools_requiring_approval ?? 0))}</td>
+					</tr>
+				</tbody>
+			</table>
+		`);
+	}
+
+	// 15.1.6 — Agent Performance & KPIs. Rolled-up counts + top-performer /
+	// needing-attention lists only (see
+	// ai_factory.ai_factory.kpi.get_agent_performance_summary) — never a raw
+	// AI Factory Agent KPI listing, matching that doctype's System-Manager-
+	// only permissions. Nothing interactive, no new Dashboard layout.
+	renderAgentPerformance(summary) {
+		const $summary = this.$wrapper.find(".af-agent-performance-summary");
+		const $lists = this.$wrapper.find(".af-agent-performance-lists");
+
+		if (!summary) {
+			$summary.html(`<div class="af-empty-state">${__("No agent performance data available")}</div>`);
+			$lists.html("");
+			return;
+		}
+
+		$summary.html(`
+			<table class="af-table">
+				<tbody>
+					<tr>
+						<td>${__("Overall Average Success Rate")}</td>
+						<td>${frappe.utils.escape_html(String(summary.average_success_rate ?? 0))}%</td>
+					</tr>
+					<tr>
+						<td>${__("Total Completed Assignments")}</td>
+						<td>${frappe.utils.escape_html(String(summary.total_completed_assignments ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("Total Failed Assignments")}</td>
+						<td>${frappe.utils.escape_html(String(summary.total_failed_assignments ?? 0))}</td>
+					</tr>
+				</tbody>
+			</table>
+		`);
+
+		const renderAgentList = (title, agents) => {
+			const heading = `<div style="font-weight: 600; margin-top: 12px; margin-bottom: 6px;">${__(title)}</div>`;
+			if (!agents || !agents.length) {
+				return `${heading}<div class="af-empty-state">${__("No rated agents yet")}</div>`;
+			}
+			const rows = agents
+				.map(
+					(a) => `
+						<tr>
+							<td>${frappe.utils.escape_html(a.agent_name || a.agent_code || "—")}</td>
+							<td>${frappe.utils.escape_html(a.performance_grade || "—")}</td>
+							<td>${frappe.utils.escape_html(String(a.reliability_score ?? 0))}%</td>
+						</tr>
+					`
+				)
+				.join("");
+			return `
+				${heading}
+				<table class="af-table">
+					<thead>
+						<tr>
+							<th>${__("Agent")}</th>
+							<th>${__("Grade")}</th>
+							<th>${__("Reliability")}</th>
+						</tr>
+					</thead>
+					<tbody>${rows}</tbody>
+				</table>
+			`;
+		};
+
+		$lists.html(
+			renderAgentList("Top Performing Agents", summary.top_performing_agents) +
+				renderAgentList("Agents Needing Attention", summary.agents_needing_attention)
+		);
+	}
+
+	// 15.1.7 — Agent Collaboration & Handoffs. Latest 5 active handoffs
+	// system-wide (see ai_factory.ai_factory.handoffs.get_recent_handoffs) —
+	// nothing interactive, no new Dashboard layout, same plain-table shape as
+	// Agent Assignments/Agent Memory above.
+	renderAgentHandoffs(handoffs) {
+		const $body = this.$wrapper.find(".af-agent-handoffs-body");
+
+		if (!handoffs || !handoffs.length) {
+			$body.html(`<div class="af-empty-state">${__("No agent handoffs recorded yet")}</div>`);
+			return;
+		}
+
+		const rows = handoffs
+			.map(
+				(h) => `
+					<tr>
+						<td>${frappe.utils.escape_html(h.from_agent_name || h.from_agent_code || "System")}</td>
+						<td>${frappe.utils.escape_html(h.to_agent_name || h.to_agent_code || "—")}</td>
+						<td>${frappe.utils.escape_html(h.handoff_type || "—")}</td>
+						<td>${this.renderStatusBadge(h.handoff_status)}</td>
+						<td>${frappe.utils.escape_html(h.priority || "—")}</td>
+					</tr>
+				`
+			)
+			.join("");
+
+		$body.html(`
+			<table class="af-table">
+				<thead>
+					<tr>
+						<th>${__("From Agent")}</th>
+						<th>${__("To Agent")}</th>
+						<th>${__("Type")}</th>
+						<th>${__("Status")}</th>
+						<th>${__("Priority")}</th>
+					</tr>
+				</thead>
+				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
+	// 15.1.8 — Agent Learning & Specialization. Rolled-up counts + top/
+	// improved/low-confidence agent lists only (see
+	// ai_factory.ai_factory.specialization.get_specialization_dashboard_summary)
+	// — never a raw Specialization/Learning Event listing. Nothing
+	// interactive, no new Dashboard layout.
+	renderAgentLearning(summary) {
+		const $summary = this.$wrapper.find(".af-agent-learning-summary");
+		const $lists = this.$wrapper.find(".af-agent-learning-lists");
+
+		if (!summary) {
+			$summary.html(`<div class="af-empty-state">${__("No learning/specialization data available")}</div>`);
+			$lists.html("");
+			return;
+		}
+
+		$summary.html(`
+			<table class="af-table">
+				<tbody>
+					<tr>
+						<td>${__("Recent Learning Events (7 days)")}</td>
+						<td>${frappe.utils.escape_html(String(summary.recent_learning_events_count ?? 0))}</td>
+					</tr>
+				</tbody>
+			</table>
+		`);
+
+		const renderSpecializationList = (title, rows) => {
+			const heading = `<div style="font-weight: 600; margin-top: 12px; margin-bottom: 6px;">${__(title)}</div>`;
+			if (!rows || !rows.length) {
+				return `${heading}<div class="af-empty-state">${__("No data yet")}</div>`;
+			}
+			const body = rows
+				.map(
+					(r) => `
+						<tr>
+							<td>${frappe.utils.escape_html(r.agent_name || r.agent_code || "—")}</td>
+							<td>${frappe.utils.escape_html(r.specialization_name || "—")}</td>
+							<td>${frappe.utils.escape_html(r.specialization_level || "—")}</td>
+							<td>${frappe.utils.escape_html(String(r.confidence_score ?? 0))}%</td>
+						</tr>
+					`
+				)
+				.join("");
+			return `
+				${heading}
+				<table class="af-table">
+					<thead>
+						<tr>
+							<th>${__("Agent")}</th>
+							<th>${__("Specialization")}</th>
+							<th>${__("Level")}</th>
+							<th>${__("Confidence")}</th>
+						</tr>
+					</thead>
+					<tbody>${body}</tbody>
+				</table>
+			`;
+		};
+
+		const improvedHeading = `<div style="font-weight: 600; margin-top: 12px; margin-bottom: 6px;">${__(
+			"Most Improved Agents"
+		)}</div>`;
+		const improvedRows = summary.most_improved_agents || [];
+		const improvedHtml = !improvedRows.length
+			? `${improvedHeading}<div class="af-empty-state">${__("No data yet")}</div>`
+			: `
+				${improvedHeading}
+				<table class="af-table">
+					<thead>
+						<tr>
+							<th>${__("Agent")}</th>
+							<th>${__("Positive Learning Events")}</th>
+						</tr>
+					</thead>
+					<tbody>${improvedRows
+						.map(
+							(r) => `
+								<tr>
+									<td>${frappe.utils.escape_html(r.agent_name || r.agent_code || "—")}</td>
+									<td>${frappe.utils.escape_html(String(r.positive_event_count ?? 0))}</td>
+								</tr>
+							`
+						)
+						.join("")}</tbody>
+				</table>
+			`;
+
+		$lists.html(
+			renderSpecializationList("Top Specialized Agents", summary.top_specialized_agents) +
+				improvedHtml +
+				renderSpecializationList("Agents With Low Confidence", summary.low_confidence_specializations)
+		);
+	}
+
+	// 15.1.9 — Agent Certification & Readiness. Rolled-up counts only (see
+	// ai_factory.ai_factory.certification.get_certification_dashboard_summary)
+	// — never a raw Certification/Readiness Check listing. Nothing
+	// interactive, no new Dashboard layout.
+	//
+	// 15.1.11 fix: simplified to the 5 metrics spec section 5 recommends
+	// (Active Agents / Agents With Skills / Certified Agents / Production
+	// Ready Agents / Agents Needing Attention) — "Certified Agents" now
+	// counts Certified + Certified with Conditions (see
+	// get_certification_dashboard_summary's own docstring for why a
+	// literal-only "Certified" filter read a misleading 0), and the
+	// per-check "Latest Readiness Checks" detail table is no longer
+	// rendered here (moved conceptually to Agent Management — the data is
+	// still returned by the backend, just not shown on the main
+	// dashboard). agents_with_skills comes from the Skills & Tools summary,
+	// not this one, so it's passed in separately rather than duplicating
+	// that query here.
+	renderAgentCertification(summary, skillsToolsSummary) {
+		const $summary = this.$wrapper.find(".af-agent-certification-summary");
+		const $checks = this.$wrapper.find(".af-agent-certification-checks");
+		$checks.html("");
+
+		if (!summary) {
+			$summary.html(`<div class="af-empty-state">${__("No certification/readiness data available")}</div>`);
+			return;
+		}
+
+		const agentsWithSkills = skillsToolsSummary ? String(skillsToolsSummary.agents_with_skills ?? 0) : __("Not calculated");
+
+		$summary.html(`
+			<table class="af-table">
+				<tbody>
+					<tr>
+						<td>${__("Active Agents")}</td>
+						<td>${frappe.utils.escape_html(String(summary.active_agents_count ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("Agents With Skills")}</td>
+						<td>${frappe.utils.escape_html(agentsWithSkills)}</td>
+					</tr>
+					<tr>
+						<td>${__("Certified Agents")}</td>
+						<td>${frappe.utils.escape_html(String(summary.certified_count ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("Production Ready Agents")}</td>
+						<td>${frappe.utils.escape_html(String(summary.production_ready_count ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("Agents Needing Attention")}</td>
+						<td>${frappe.utils.escape_html(String(summary.agents_needing_attention_count ?? 0))}</td>
+					</tr>
+				</tbody>
+			</table>
+		`);
+	}
+
+	// 15.1.10 — Agent Role Profiles & Professional Identity. Rolled-up
+	// counts only (see
+	// ai_factory.ai_factory.role_profiles.get_role_profile_dashboard_summary)
+	// — never a raw agent listing. Nothing interactive, no new Dashboard
+	// layout.
+	renderRoleProfiles(summary) {
+		const $body = this.$wrapper.find(".af-role-profile-body");
+
+		if (!summary) {
+			$body.html(`<div class="af-empty-state">${__("No role profile data available")}</div>`);
+			return;
+		}
+
+		$body.html(`
+			<table class="af-table">
+				<tbody>
+					<tr>
+						<td>${__("Profiles Completed")}</td>
+						<td>${frappe.utils.escape_html(String(summary.profiles_completed ?? 0))} / ${frappe.utils.escape_html(
+							String(summary.total_active_agents ?? 0)
+						)}</td>
+					</tr>
+					<tr>
+						<td>${__("Profiles Missing Responsibilities")}</td>
+						<td>${frappe.utils.escape_html(String(summary.profiles_missing_responsibilities ?? 0))}</td>
+					</tr>
+					<tr>
+						<td>${__("Profiles Missing System Prompt")}</td>
+						<td>${frappe.utils.escape_html(String(summary.profiles_missing_system_prompt ?? 0))}</td>
+					</tr>
+				</tbody>
 			</table>
 		`);
 	}

@@ -1,0 +1,299 @@
+{
+ "actions": [],
+ "autoname": "field:agent_code",
+ "creation": "2026-07-08 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "agent_name",
+  "agent_code",
+  "column_break_identity",
+  "agent_type",
+  "division",
+  "section_role",
+  "job_title",
+  "reports_to",
+  "column_break_role",
+  "description",
+  "section_responsibilities",
+  "responsibilities",
+  "section_authority",
+  "authority_level",
+  "execution_scope",
+  "section_tools",
+  "allowed_tools",
+  "column_break_tools",
+  "blocked_tools",
+  "section_permissions",
+  "requires_approval",
+  "can_write_code",
+  "can_run_tests",
+  "column_break_permissions",
+  "can_deploy",
+  "can_modify_database",
+  "can_create_app",
+  "section_prompts",
+  "system_prompt",
+  "frappe_guidelines",
+  "erpnext_guidelines",
+  "erpcloud_guidelines",
+  "section_status",
+  "status",
+  "agent_version",
+  "column_break_status",
+  "is_active"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "agent_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Agent Code",
+   "reqd": 1,
+   "unique": 1,
+   "description": "Lowercase snake_case, e.g. frappe_backend_engineer. Used as the record name."
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "agent_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent Type",
+   "options": "Executive\nArchitecture\nEngineering\nQA\nOperations\nKnowledge\nPMO",
+   "reqd": 1
+  },
+  {
+   "fieldname": "division",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Division",
+   "options": "Executive Office\nArchitecture Division\nEngineering Division\nQA Division\nOperations Division\nKnowledge Division\nPMO Division",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_role",
+   "fieldtype": "Section Break",
+   "label": "Role"
+  },
+  {
+   "fieldname": "job_title",
+   "fieldtype": "Data",
+   "label": "Job Title"
+  },
+  {
+   "fieldname": "reports_to",
+   "fieldtype": "Link",
+   "label": "Reports To",
+   "options": "AI Factory Agent"
+  },
+  {
+   "fieldname": "column_break_role",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "fieldname": "section_responsibilities",
+   "fieldtype": "Section Break",
+   "label": "Responsibilities"
+  },
+  {
+   "fieldname": "responsibilities",
+   "fieldtype": "Text Editor",
+   "label": "Responsibilities"
+  },
+  {
+   "fieldname": "section_authority",
+   "fieldtype": "Section Break",
+   "label": "Authority & Scope"
+  },
+  {
+   "fieldname": "authority_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Authority Level",
+   "options": "Level 1 - Read Only\nLevel 2 - Plan Only\nLevel 3 - Code Changes\nLevel 4 - Test Execution\nLevel 5 - Migration / Build\nLevel 6 - Deployment\nLevel 7 - Production-Critical",
+   "reqd": 1
+  },
+  {
+   "fieldname": "execution_scope",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Execution Scope",
+   "options": "Global\nProject\nWork Order\nReview\nDeployment\nKnowledge"
+  },
+  {
+   "fieldname": "section_tools",
+   "fieldtype": "Section Break",
+   "label": "Tool Access",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "allowed_tools",
+   "fieldtype": "Text Editor",
+   "label": "Allowed Tools"
+  },
+  {
+   "fieldname": "column_break_tools",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "blocked_tools",
+   "fieldtype": "Text Editor",
+   "label": "Blocked Tools"
+  },
+  {
+   "fieldname": "section_permissions",
+   "fieldtype": "Section Break",
+   "label": "Permissions"
+  },
+  {
+   "default": "0",
+   "fieldname": "requires_approval",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Requires Approval"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_write_code",
+   "fieldtype": "Check",
+   "label": "Can Write Code"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_run_tests",
+   "fieldtype": "Check",
+   "label": "Can Run Tests"
+  },
+  {
+   "fieldname": "column_break_permissions",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_deploy",
+   "fieldtype": "Check",
+   "label": "Can Deploy"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_modify_database",
+   "fieldtype": "Check",
+   "label": "Can Modify Database"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_create_app",
+   "fieldtype": "Check",
+   "label": "Can Create App"
+  },
+  {
+   "fieldname": "section_prompts",
+   "fieldtype": "Section Break",
+   "label": "Prompts & Guidelines",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "system_prompt",
+   "fieldtype": "Text Editor",
+   "label": "System Prompt"
+  },
+  {
+   "fieldname": "frappe_guidelines",
+   "fieldtype": "Text Editor",
+   "label": "Frappe Guidelines"
+  },
+  {
+   "fieldname": "erpnext_guidelines",
+   "fieldtype": "Text Editor",
+   "label": "ERPNext Guidelines"
+  },
+  {
+   "fieldname": "erpcloud_guidelines",
+   "fieldtype": "Text Editor",
+   "label": "ERPCloud Guidelines"
+  },
+  {
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Status"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nActive\nDisabled\nRetired",
+   "reqd": 1
+  },
+  {
+   "default": "1.0.0",
+   "fieldname": "agent_version",
+   "fieldtype": "Data",
+   "label": "Agent Version"
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-08 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,127 @@
+{
+ "actions": [],
+ "autoname": "field:skill_code",
+ "creation": "2026-07-13 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "skill_name",
+  "skill_code",
+  "column_break_identity",
+  "skill_category",
+  "skill_level",
+  "applies_to_agent_type",
+  "section_details",
+  "description",
+  "column_break_details",
+  "is_active",
+  "skill_version"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "skill_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Skill Name",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. frappe_doctype_design. Used as the record name.",
+   "fieldname": "skill_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Skill Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "skill_category",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Skill Category",
+   "options": "Frappe Framework\nERPNext\nERPCloud\nBackend Development\nFrontend Development\nReporting\nDashboard\nTesting\nReview\nDeployment\nGit\nDocumentation\nSecurity\nPerformance\nKnowledge\nProject Management",
+   "reqd": 1
+  },
+  {
+   "fieldname": "skill_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Skill Level",
+   "options": "Basic\nIntermediate\nAdvanced\nExpert",
+   "reqd": 1
+  },
+  {
+   "fieldname": "applies_to_agent_type",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Applies To Agent Type",
+   "options": "Executive\nArchitecture\nEngineering\nQA\nOperations\nKnowledge\nPMO\nAny"
+  },
+  {
+   "fieldname": "section_details",
+   "fieldtype": "Section Break",
+   "label": "Details"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "fieldname": "column_break_details",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "default": "1.0.0",
+   "fieldname": "skill_version",
+   "fieldtype": "Data",
+   "label": "Skill Version"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-13 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Skill",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

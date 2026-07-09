@@ -1,0 +1,143 @@
+{
+ "actions": [],
+ "autoname": "format:AGTOOL-{#####}",
+ "creation": "2026-07-13 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_assignment",
+  "agent",
+  "agent_code",
+  "column_break_assignment",
+  "tool",
+  "tool_code",
+  "section_access",
+  "access_level",
+  "is_default_tool",
+  "is_active",
+  "column_break_access",
+  "requires_runtime_approval",
+  "section_notes",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_assignment",
+   "fieldtype": "Section Break",
+   "label": "Assignment"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "agent.agent_code",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "label": "Agent Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_assignment",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tool",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tool",
+   "options": "AI Factory Tool",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "tool.tool_code",
+   "fieldname": "tool_code",
+   "fieldtype": "Data",
+   "label": "Tool Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_access",
+   "fieldtype": "Section Break",
+   "label": "Access"
+  },
+  {
+   "fieldname": "access_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Access Level",
+   "options": "View\nUse\nExecute\nAdmin",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_default_tool",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Default Tool"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "column_break_access",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Mandatory when the linked Tool's Risk Level is High/Critical or its Is Destructive is enabled.",
+   "fieldname": "requires_runtime_approval",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Requires Runtime Approval"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_notes",
+   "fieldtype": "Section Break",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-13 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Tool",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

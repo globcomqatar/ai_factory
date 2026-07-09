@@ -1,0 +1,355 @@
+{
+ "actions": [],
+ "autoname": "format:KPI-{#####}",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "agent",
+  "agent_code",
+  "column_break_identity",
+  "kpi_period",
+  "period_start",
+  "period_end",
+  "section_execution",
+  "total_assignments",
+  "completed_assignments",
+  "failed_assignments",
+  "skipped_assignments",
+  "column_break_execution",
+  "success_rate",
+  "failure_rate",
+  "section_quality",
+  "review_pass_count",
+  "review_fail_count",
+  "review_pass_rate",
+  "column_break_quality",
+  "rework_count",
+  "bug_count",
+  "quality_score",
+  "section_runtime",
+  "average_completion_seconds",
+  "total_runtime_seconds",
+  "column_break_runtime",
+  "last_assignment_at",
+  "last_success_at",
+  "last_failure_at",
+  "section_deployment",
+  "deployment_success_count",
+  "deployment_failure_count",
+  "column_break_deployment",
+  "deployment_success_rate",
+  "section_governance",
+  "approval_required_count",
+  "approval_blocked_count",
+  "column_break_governance",
+  "policy_violation_count",
+  "section_overall",
+  "reliability_score",
+  "performance_grade",
+  "column_break_overall",
+  "is_current",
+  "last_calculated_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "agent.agent_code",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "kpi_period",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "KPI Period",
+   "options": "Daily\nWeekly\nMonthly\nAll Time",
+   "reqd": 1
+  },
+  {
+   "fieldname": "period_start",
+   "fieldtype": "Date",
+   "label": "Period Start"
+  },
+  {
+   "fieldname": "period_end",
+   "fieldtype": "Date",
+   "label": "Period End"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_execution",
+   "fieldtype": "Section Break",
+   "label": "Execution KPIs"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_assignments",
+   "fieldtype": "Int",
+   "label": "Total Assignments"
+  },
+  {
+   "default": "0",
+   "fieldname": "completed_assignments",
+   "fieldtype": "Int",
+   "label": "Completed Assignments"
+  },
+  {
+   "default": "0",
+   "fieldname": "failed_assignments",
+   "fieldtype": "Int",
+   "label": "Failed Assignments"
+  },
+  {
+   "default": "0",
+   "fieldname": "skipped_assignments",
+   "fieldtype": "Int",
+   "label": "Skipped Assignments"
+  },
+  {
+   "fieldname": "column_break_execution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "success_rate",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Success Rate"
+  },
+  {
+   "default": "0",
+   "fieldname": "failure_rate",
+   "fieldtype": "Percent",
+   "label": "Failure Rate"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_quality",
+   "fieldtype": "Section Break",
+   "label": "Quality KPIs"
+  },
+  {
+   "default": "0",
+   "fieldname": "review_pass_count",
+   "fieldtype": "Int",
+   "label": "Review Pass Count"
+  },
+  {
+   "default": "0",
+   "fieldname": "review_fail_count",
+   "fieldtype": "Int",
+   "label": "Review Fail Count"
+  },
+  {
+   "default": "0",
+   "fieldname": "review_pass_rate",
+   "fieldtype": "Percent",
+   "label": "Review Pass Rate"
+  },
+  {
+   "fieldname": "column_break_quality",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "rework_count",
+   "fieldtype": "Int",
+   "label": "Rework Count"
+  },
+  {
+   "default": "0",
+   "fieldname": "bug_count",
+   "fieldtype": "Int",
+   "label": "Bug Count"
+  },
+  {
+   "default": "0",
+   "fieldname": "quality_score",
+   "fieldtype": "Percent",
+   "label": "Quality Score"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_runtime",
+   "fieldtype": "Section Break",
+   "label": "Runtime KPIs"
+  },
+  {
+   "default": "0",
+   "fieldname": "average_completion_seconds",
+   "fieldtype": "Float",
+   "label": "Average Completion Seconds"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_runtime_seconds",
+   "fieldtype": "Float",
+   "label": "Total Runtime Seconds"
+  },
+  {
+   "fieldname": "column_break_runtime",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_assignment_at",
+   "fieldtype": "Datetime",
+   "label": "Last Assignment At"
+  },
+  {
+   "fieldname": "last_success_at",
+   "fieldtype": "Datetime",
+   "label": "Last Success At"
+  },
+  {
+   "fieldname": "last_failure_at",
+   "fieldtype": "Datetime",
+   "label": "Last Failure At"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_deployment",
+   "fieldtype": "Section Break",
+   "label": "Deployment KPIs"
+  },
+  {
+   "default": "0",
+   "fieldname": "deployment_success_count",
+   "fieldtype": "Int",
+   "label": "Deployment Success Count"
+  },
+  {
+   "default": "0",
+   "fieldname": "deployment_failure_count",
+   "fieldtype": "Int",
+   "label": "Deployment Failure Count"
+  },
+  {
+   "fieldname": "column_break_deployment",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "deployment_success_rate",
+   "fieldtype": "Percent",
+   "label": "Deployment Success Rate"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_governance",
+   "fieldtype": "Section Break",
+   "label": "Governance KPIs"
+  },
+  {
+   "default": "0",
+   "fieldname": "approval_required_count",
+   "fieldtype": "Int",
+   "label": "Approval Required Count"
+  },
+  {
+   "default": "0",
+   "fieldname": "approval_blocked_count",
+   "fieldtype": "Int",
+   "label": "Approval Blocked Count"
+  },
+  {
+   "fieldname": "column_break_governance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "policy_violation_count",
+   "fieldtype": "Int",
+   "label": "Policy Violation Count"
+  },
+  {
+   "fieldname": "section_overall",
+   "fieldtype": "Section Break",
+   "label": "Overall"
+  },
+  {
+   "default": "0",
+   "fieldname": "reliability_score",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Reliability Score"
+  },
+  {
+   "default": "Not Rated",
+   "fieldname": "performance_grade",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Performance Grade",
+   "options": "A\nB\nC\nD\nF\nNot Rated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_overall",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_current",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Current"
+  },
+  {
+   "fieldname": "last_calculated_at",
+   "fieldtype": "Datetime",
+   "label": "Last Calculated At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent KPI",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,282 @@
+{
+ "actions": [],
+ "autoname": "field:certification_code",
+ "creation": "2026-07-15 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "certification_title",
+  "certification_code",
+  "column_break_identity",
+  "agent",
+  "agent_code",
+  "section_classification",
+  "certification_type",
+  "certification_status",
+  "column_break_classification",
+  "readiness_level",
+  "is_active",
+  "section_scoring",
+  "certification_score",
+  "minimum_required_score",
+  "section_verification",
+  "skills_verified",
+  "tools_verified",
+  "kpi_verified",
+  "column_break_verification",
+  "specialization_verified",
+  "safety_verified",
+  "approval_policy_verified",
+  "section_notes",
+  "certification_summary",
+  "conditions",
+  "failure_reasons",
+  "recommended_actions",
+  "section_certification",
+  "certified_by",
+  "certified_at",
+  "column_break_certification",
+  "expires_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "certification_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Certification Title",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. general_readiness_frappe_backend_engineer_a1b2c3d4. Used as the record name.",
+   "fieldname": "certification_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Certification Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent",
+   "reqd": 1
+  },
+  {
+   "description": "Set directly by ai_factory.ai_factory.certification helpers — not fetched from Agent, same reasoning as AI Factory Agent Specialization/Memory/Handoff.",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Agent Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_classification",
+   "fieldtype": "Section Break",
+   "label": "Classification"
+  },
+  {
+   "fieldname": "certification_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Certification Type",
+   "options": "General Readiness\nFrappe Development\nFrontend Development\nReport & Dashboard Development\nReview & Testing\nDeployment Readiness\nSecurity Readiness\nKnowledge Readiness\nPMO Readiness",
+   "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "certification_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Certification Status",
+   "options": "Draft\nIn Review\nCertified\nCertified with Conditions\nFailed\nExpired\nRevoked",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_classification",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Not Ready",
+   "fieldname": "readiness_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Readiness Level",
+   "options": "Not Ready\nLimited\nReady\nProduction Ready",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "section_scoring",
+   "fieldtype": "Section Break",
+   "label": "Scoring"
+  },
+  {
+   "default": "0",
+   "fieldname": "certification_score",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Certification Score"
+  },
+  {
+   "default": "70",
+   "fieldname": "minimum_required_score",
+   "fieldtype": "Percent",
+   "label": "Minimum Required Score"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_verification",
+   "fieldtype": "Section Break",
+   "label": "Verification"
+  },
+  {
+   "default": "0",
+   "fieldname": "skills_verified",
+   "fieldtype": "Check",
+   "label": "Skills Verified",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "tools_verified",
+   "fieldtype": "Check",
+   "label": "Tools Verified",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "kpi_verified",
+   "fieldtype": "Check",
+   "label": "KPI Verified",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_verification",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "specialization_verified",
+   "fieldtype": "Check",
+   "label": "Specialization Verified",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "safety_verified",
+   "fieldtype": "Check",
+   "label": "Safety Verified",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "approval_policy_verified",
+   "fieldtype": "Check",
+   "label": "Approval Policy Verified",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_notes",
+   "fieldtype": "Section Break",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "certification_summary",
+   "fieldtype": "Small Text",
+   "label": "Certification Summary"
+  },
+  {
+   "fieldname": "conditions",
+   "fieldtype": "Text Editor",
+   "label": "Conditions"
+  },
+  {
+   "fieldname": "failure_reasons",
+   "fieldtype": "Text Editor",
+   "label": "Failure Reasons"
+  },
+  {
+   "fieldname": "recommended_actions",
+   "fieldtype": "Text Editor",
+   "label": "Recommended Actions"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_certification",
+   "fieldtype": "Section Break",
+   "label": "Certification"
+  },
+  {
+   "fieldname": "certified_by",
+   "fieldtype": "Link",
+   "label": "Certified By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "certified_at",
+   "fieldtype": "Datetime",
+   "label": "Certified At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_certification",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Expires At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-15 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Certification",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

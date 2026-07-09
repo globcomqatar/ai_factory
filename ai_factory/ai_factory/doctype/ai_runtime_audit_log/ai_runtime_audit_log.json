@@ -32,7 +32,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Event Type",
-   "options": "Command Created\nExecution Started\nStep Started\nStep Completed\nStep Failed\nStep Retried\nExecution Cancelled\nExecution Completed\nFrontend Validated\nMVP Accepted\nRuntime Error\nSafety Blocked\nApp Verified\nApp Created\nApp Provisioning Failed",
+   "options": "Command Created\nExecution Started\nStep Started\nStep Completed\nStep Failed\nStep Retried\nExecution Cancelled\nExecution Completed\nFrontend Validated\nMVP Accepted\nRuntime Error\nSafety Blocked\nApp Verified\nApp Created\nApp Provisioning Failed\nAgent Assigned\nAgent Status Changed",
    "reqd": 1
   },
   {
@@ -83,7 +83,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-08 00:00:00.000000",
+ "modified": "2026-07-09 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Runtime Audit Log",

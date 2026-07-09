@@ -1,0 +1,240 @@
+{
+ "actions": [],
+ "autoname": "field:memory_code",
+ "creation": "2026-07-12 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "memory_title",
+  "memory_code",
+  "column_break_identity",
+  "memory_type",
+  "memory_scope",
+  "memory_priority",
+  "section_context",
+  "agent",
+  "agent_code",
+  "column_break_context",
+  "project_app",
+  "execution_id",
+  "section_content",
+  "memory_summary",
+  "memory_details",
+  "section_source",
+  "source_type",
+  "source_reference",
+  "column_break_source",
+  "is_active",
+  "is_verified",
+  "created_from_execution",
+  "section_usage",
+  "last_used_at",
+  "usage_count"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "memory_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Memory Title",
+   "reqd": 1
+  },
+  {
+   "description": "Lowercase snake_case, e.g. runtime_lesson_event_registration_a1b2c3d4. Used as the record name.",
+   "fieldname": "memory_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Memory Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "memory_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Memory Type",
+   "options": "Project Context\nRuntime Lesson\nCoding Standard\nDecision\nError Resolution\nReview Finding\nDeployment Note\nUser Preference\nReusable Pattern",
+   "reqd": 1
+  },
+  {
+   "default": "Project",
+   "fieldname": "memory_scope",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Memory Scope",
+   "options": "Global\nProject\nAgent\nExecution",
+   "reqd": 1
+  },
+  {
+   "default": "Medium",
+   "fieldname": "memory_priority",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Memory Priority",
+   "options": "Low\nMedium\nHigh\nCritical"
+  },
+  {
+   "fieldname": "section_context",
+   "fieldtype": "Section Break",
+   "label": "Context"
+  },
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Agent",
+   "options": "AI Factory Agent"
+  },
+  {
+   "description": "Set directly by ai_factory.ai_factory.memory helpers — not fetched from Agent, so a memory can still record which agent_code it came from even if the Agent record is later renamed/removed.",
+   "fieldname": "agent_code",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Agent Code"
+  },
+  {
+   "fieldname": "column_break_context",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "project_app",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project App"
+  },
+  {
+   "description": "AI Command name this memory came from, if any. Plain text, not a Link — a memory should stay readable/useful even if the originating AI Command is later deleted.",
+   "fieldname": "execution_id",
+   "fieldtype": "Data",
+   "label": "Execution ID"
+  },
+  {
+   "fieldname": "section_content",
+   "fieldtype": "Section Break",
+   "label": "Content"
+  },
+  {
+   "fieldname": "memory_summary",
+   "fieldtype": "Small Text",
+   "label": "Memory Summary",
+   "reqd": 1
+  },
+  {
+   "description": "Never store secrets, API keys, passwords, tokens, private keys, or environment values here — ai_factory.ai_factory.memory.create_agent_memory drops this field entirely if it looks sensitive.",
+   "fieldname": "memory_details",
+   "fieldtype": "Text Editor",
+   "label": "Memory Details"
+  },
+  {
+   "fieldname": "section_source",
+   "fieldtype": "Section Break",
+   "label": "Source"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "source_type",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Source Type",
+   "options": "Execution\nReview\nAudit\nManual\nSystem"
+  },
+  {
+   "fieldname": "source_reference",
+   "fieldtype": "Data",
+   "label": "Source Reference"
+  },
+  {
+   "fieldname": "column_break_source",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_verified",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Is Verified"
+  },
+  {
+   "default": "0",
+   "fieldname": "created_from_execution",
+   "fieldtype": "Check",
+   "label": "Created From Execution",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_usage",
+   "fieldtype": "Section Break",
+   "label": "Usage"
+  },
+  {
+   "fieldname": "last_used_at",
+   "fieldtype": "Datetime",
+   "label": "Last Used At",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "usage_count",
+   "fieldtype": "Int",
+   "label": "Usage Count",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-12 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Agent Memory",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
