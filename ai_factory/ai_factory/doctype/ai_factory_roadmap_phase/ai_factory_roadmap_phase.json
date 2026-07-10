@@ -1,0 +1,204 @@
+{
+ "actions": [],
+ "autoname": "format:PHASE-{#####}",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "roadmap",
+  "phase_code",
+  "phase_title",
+  "column_break_identity",
+  "phase_number",
+  "status",
+  "sequence",
+  "is_active",
+  "section_details",
+  "objective",
+  "description",
+  "section_versions",
+  "start_version",
+  "end_version",
+  "column_break_versions",
+  "depends_on_phase",
+  "default_automation_mode",
+  "section_progress",
+  "total_builds",
+  "completed_builds",
+  "column_break_progress",
+  "progress_percent"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "roadmap",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Roadmap",
+   "options": "AI Factory Roadmap",
+   "reqd": 1
+  },
+  {
+   "fieldname": "phase_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Phase Code",
+   "reqd": 1,
+   "description": "Lowercase snake_case or phase style, e.g. phase_2_2."
+  },
+  {
+   "fieldname": "phase_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Phase Title",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "phase_number",
+   "fieldtype": "Data",
+   "label": "Phase Number"
+  },
+  {
+   "default": "Pending",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Pending\nRunning\nCompleted\nBlocked\nSkipped",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "sequence",
+   "fieldtype": "Int",
+   "label": "Sequence"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "section_details",
+   "fieldtype": "Section Break",
+   "label": "Details",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "objective",
+   "fieldtype": "Text Editor",
+   "label": "Objective"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Text Editor",
+   "label": "Description"
+  },
+  {
+   "fieldname": "section_versions",
+   "fieldtype": "Section Break",
+   "label": "Versions & Dependencies"
+  },
+  {
+   "fieldname": "start_version",
+   "fieldtype": "Data",
+   "label": "Start Version"
+  },
+  {
+   "fieldname": "end_version",
+   "fieldtype": "Data",
+   "label": "End Version"
+  },
+  {
+   "fieldname": "column_break_versions",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "depends_on_phase",
+   "fieldtype": "Data",
+   "label": "Depends On Phase"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "default_automation_mode",
+   "fieldtype": "Select",
+   "label": "Default Automation Mode",
+   "options": "Manual\nSemi-Autonomous\nAutonomous"
+  },
+  {
+   "fieldname": "section_progress",
+   "fieldtype": "Section Break",
+   "label": "Progress"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_builds",
+   "fieldtype": "Int",
+   "label": "Total Builds",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "completed_builds",
+   "fieldtype": "Int",
+   "label": "Completed Builds",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_progress",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "progress_percent",
+   "fieldtype": "Percent",
+   "label": "Progress Percent",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Roadmap Phase",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

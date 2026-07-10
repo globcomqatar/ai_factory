@@ -117,8 +117,27 @@ block already read except `description` (now added to
 build_agent_identity_block — see ai_factory.ai_factory.prompts). This
 module itself only gained the one new refresh_dashboard key
 (role_profile_summary, see get_role_profile_dashboard_summary).
+
+15.4.8 scope: Pipeline Restore — the visible execution pipeline goes back to
+exactly five stages (AI CTO Agent -> Claude Code Agent -> Review & Test Agent
+-> Deployment Agent -> Final Result). "Knowledge Update" is removed from
+STAGE_ORDER and from the blocking pipeline dispatch in
+_run_pipeline_from_stage_body; mark_ready_for_frontend_testing now decides
+Final Result first (from only the blocking stages — the "Knowledge Update"
+step is explicitly excluded from its Failed/Warning scan) and, only for a
+non-Failed, non-Plan-Only result, enqueues run_knowledge_capture_background
+as a genuine background job (_enqueue_knowledge_capture) — knowledge capture
+can add a "Knowledge Capture Warning"/"Knowledge Capture Failed Non-Blocking"
+Runtime Audit entry, but can never change an already-decided Final Result.
+Workspace Synchronization/Validation are unchanged on the backend (still run
+right after Migration) — only their dashboard grouping moves, from the
+now-removed "Knowledge Engineer" card onto the existing "Deployment Agent"
+card (see ai_factory_dashboard.js), so Workspace Validation still has no
+pipeline card of its own. No change to enforce_workspace_validation
+semantics, no historical AI Command/AI Execution Step data is rewritten.
 """
 
+import json
 import logging
 import os
 import re
@@ -166,6 +185,8 @@ from ai_factory.ai_factory.specialization import (
 	get_execution_learning_summary,
 	get_specialization_dashboard_summary,
 )
+from ai_factory.ai_factory.terminal import emit_terminal_lines
+from ai_factory.ai_factory.workspace_sync import detect_workspace_impact_from_diff, sync_workspace_for_app, validate_workspace_sync
 from ai_factory.utils.db_retry import run_with_deadlock_retry
 
 # How recently the exact same audit-log event (command/type/message/step/
@@ -181,13 +202,42 @@ STEP_NAMES = {
 	"test": "Test Runner",
 	"build": "Build Runner",
 	"migrate": "Migration Runner",
+	"workspace_sync": "Workspace Synchronization",
+	"workspace_validate": "Workspace Validation",
+	"knowledge_update": "Knowledge Update",
 	"result": "Final Result",
+}
+
+# Live Terminal (15.3.5): which ai_factory.ai_factory.terminal "source" a
+# stream_process step's own subprocess output lines are tagged with. Anything
+# not listed here (preflight, AI CTO Agent — neither runs via stream_process)
+# defaults to "Runtime" rather than raising, since this is a display label,
+# not a safety gate.
+STEP_NAME_TO_TERMINAL_SOURCE = {
+	STEP_NAMES["claude"]: "Claude Code",
+	STEP_NAMES["test"]: "Test Runner",
+	STEP_NAMES["build"]: "Build Runner",
+	STEP_NAMES["migrate"]: "Migration Runner",
 }
 
 # Stages that make up the resumable part of the pipeline (everything after the
 # AI CTO plan). Order matters — retry_failed_step / rerun_step continue from the
 # stage AFTER whichever one is being retried.
-STAGE_ORDER = ["preflight", "claude", "file_capture", "test", "build", "migrate"]
+#
+# 15.4.8 — Pipeline Restore: "knowledge_update" is deliberately NOT a stage
+# here any more — Knowledge Update now runs as background post-processing
+# after mark_ready_for_frontend_testing has already decided Final Result (see
+# _enqueue_knowledge_capture), never as a blocking/resumable pipeline stage.
+STAGE_ORDER = [
+	"preflight",
+	"claude",
+	"file_capture",
+	"test",
+	"build",
+	"migrate",
+	"workspace_sync",
+	"workspace_validate",
+]
 
 DEFAULT_TEST_COMMAND = "bench --site all list-apps"
 
@@ -247,6 +297,28 @@ EXECUTION_MODES = {
 	"Full Pipeline": {"run_claude": True, "requires_real_dev": True, "read_only": False, "test": True, "build": True, "migrate": True},
 }
 DEFAULT_EXECUTION_MODE = "Development + Test"
+
+# 15.3.3 — Project Settings & Runtime Configuration: AI Factory Project App
+# override field -> AI Factory Settings field it overrides when explicitly
+# set (see get_effective_settings). Tri-state Selects ("" = no override,
+# "Enabled"/"Disabled" = explicit 1/0) are used here instead of Check fields
+# because a blank Check can't be told apart from an explicit 0.
+PROJECT_SETTINGS_TRISTATE_OVERRIDES = {
+	"override_enable_real_development": "enable_real_development",
+	"override_enable_bench_build": "enable_bench_build",
+	"override_enable_bench_migrate": "enable_bench_migrate",
+	"override_enable_test_execution": "enable_test_execution",
+}
+
+# Plain "blank/zero means no override" fields — same convention already used
+# by AI Factory Project App.site_name (15.3.2).
+PROJECT_SETTINGS_VALUE_OVERRIDES = (
+	("override_execution_mode", "default_execution_mode"),
+	("override_command_timeout_seconds", "command_timeout_seconds"),
+	("override_test_command", "test_command"),
+	("override_build_command", "build_command"),
+	("override_migrate_command", "migrate_command"),
+)
 
 CLAUDE_PROMPT_TEMPLATE = """You are Claude Code working on a Frappe app inside Docker.
 Target app: {target_app}.
@@ -431,6 +503,23 @@ def get_settings():
 		settings.enable_bench_migrate = 0
 		dirty = True
 
+	if "enable_workspace_sync" not in raw:
+		settings.enable_workspace_sync = 1
+		dirty = True
+
+	if "enable_knowledge_update" not in raw:
+		settings.enable_knowledge_update = 1
+		dirty = True
+
+	# 15.4.7 — temporary rollout flag: Workspace Validation still always runs
+	# (see run_workspace_validate), but a failure only blocks the Knowledge
+	# Engineer step / Final Result when this is explicitly enabled. Defaults
+	# to disabled so the remaining Workspace Synchronization roadmap builds
+	# aren't blocked by a validation gap while that work is still in flight.
+	if "enforce_workspace_validation" not in raw:
+		settings.enforce_workspace_validation = 0
+		dirty = True
+
 	if "enable_bench_restart" not in raw:
 		settings.enable_bench_restart = 0
 		dirty = True
@@ -522,7 +611,15 @@ def get_target_app_path(settings=None):
 # what a CEO Command's project_app is set to — Claude's own prompt already
 # says "do not modify frappe, erpnext, or other apps"; this enforces the same
 # rule at the path-resolution layer too (defense in depth, not a new policy).
-CORE_APPS_NEVER_TARGETABLE = {"frappe", "erpnext", "ai_factory"}
+#
+# 15.2.3 — Allow Factory Core Self-Development: ai_factory is allowed
+# temporarily for Phase 2 self-development automation. Re-enable stricter
+# Factory Core restrictions after automation roadmap completion. frappe and
+# erpnext remain permanently reserved — this does not touch either of them,
+# and no other safety rule (blocked-command list, enable_real_development
+# gate, execution locking, project-app-name validation, path-traversal
+# checks) is affected by this change.
+CORE_APPS_NEVER_TARGETABLE = {"frappe", "erpnext"}
 
 
 def get_target_paths_for_app(app_name, settings=None):
@@ -850,6 +947,128 @@ def ensure_project_app(app_name):
 	}
 
 
+def get_linked_project_apps(project_app):
+	"""Return every AI Factory Project App Link row for project_app (15.3.2),
+	as a list of {"app_name", "role"} dicts in creation order. Empty list if
+	the link doctype isn't installed or no links exist — never throws, since
+	having no linked apps is the normal case for a single-app project."""
+	if not frappe.db.exists("DocType", "AI Factory Project App Link"):
+		return []
+
+	return frappe.get_all(
+		"AI Factory Project App Link",
+		filters={"project_app": project_app},
+		fields=["app_name", "role"],
+		order_by="creation asc",
+	)
+
+
+def resolve_project_environment(project_app):
+	"""15.3.2 — Project Environment & App Mapping. Resolve project_app (an AI
+	Factory Project App registry record's name, i.e. an AI Command's
+	project_app) to a concrete environment, site, and set of bench apps.
+
+	Purely a reader: never creates an app, never runs a bench command, and
+	never writes to the registry — that remains ensure_project_app's job, and
+	this function does not call it or change its behavior in any way. Falls
+	back to sensible defaults when project_app has no registry record yet
+	(mirroring get_settings()/get_target_paths_for_app's own fallback style),
+	so it's safe to call for any app name a caller already has.
+
+	Returns a dict:
+	  project_app, environment, status, site_name, app_path, bench_path,
+	  apps_path, apps (project_app's own app_name plus every linked app's
+	  app_name, de-duplicated, primary app first), linked_apps (the raw
+	  AI Factory Project App Link rows: app_name + role)."""
+	project_app = (project_app or "").strip()
+	if not project_app:
+		frappe.throw("project_app is required to resolve its environment.")
+
+	settings = get_settings()
+	bench_path = os.path.realpath(settings.bench_path or get_bench_path())
+	apps_path = os.path.realpath(settings.apps_path or os.path.join(bench_path, "apps"))
+
+	registry = None
+	if frappe.db.exists("AI Factory Project App", project_app):
+		registry = frappe.get_doc("AI Factory Project App", project_app)
+
+	environment = (registry.environment if registry else None) or "Development"
+	status = (registry.status if registry else None) or "Active"
+	site_name = (registry.site_name if registry else None) or settings.get("site_name") or detect_site_name()
+	app_path = (registry.app_path if registry else None) or os.path.join(apps_path, project_app)
+
+	linked_apps = get_linked_project_apps(project_app)
+	apps = [project_app]
+	for row in linked_apps:
+		if row["app_name"] not in apps:
+			apps.append(row["app_name"])
+
+	return {
+		"project_app": project_app,
+		"environment": environment,
+		"status": status,
+		"site_name": site_name,
+		"app_path": app_path,
+		"bench_path": bench_path,
+		"apps_path": apps_path,
+		"apps": apps,
+		"linked_apps": linked_apps,
+	}
+
+
+def get_effective_settings(project_app=None, settings=None):
+	"""15.3.3 — Project Settings & Runtime Configuration. Resolve AI Factory
+	Settings for one project, layering any AI Factory Project App override
+	fields (PROJECT_SETTINGS_VALUE_OVERRIDES, PROJECT_SETTINGS_TRISTATE_OVERRIDES,
+	site_name) on top of the factory-wide defaults, so different projects
+	(e.g. a customer project vs. internal factory development) can run with
+	different safety/execution defaults instead of every project always
+	sharing one global AI Factory Settings record.
+
+	Override resolution order (Acceptance Criteria — documented here, the
+	only place it's implemented): a project's override field wins whenever
+	it is explicitly set (a non-blank Data value, a non-zero Int, or
+	Enabled/Disabled for a tri-state Select); an unset/blank override always
+	falls back to the matching AI Factory Settings field — identical to
+	today's behavior whenever project_app is falsy, has no registry row, or
+	sets no overrides at all. site_name follows this same rule (already
+	introduced in 15.3.2 via resolve_project_environment; applied here too so
+	every effective-settings consumer sees one consistent value).
+
+	Returns a frappe._dict snapshot, never the live AI Factory Settings
+	document, so resolving one project's overrides can never mutate the
+	shared global singleton that other projects/executions also read."""
+	settings = settings or get_settings()
+	effective = frappe._dict(settings.as_dict())
+
+	project_app = (project_app or "").strip()
+	if not project_app or not frappe.db.exists("AI Factory Project App", project_app):
+		return effective
+
+	registry = frappe.get_doc("AI Factory Project App", project_app)
+
+	if registry.get("site_name"):
+		effective.site_name = registry.site_name
+
+	for override_field, target_field in PROJECT_SETTINGS_VALUE_OVERRIDES:
+		value = registry.get(override_field)
+		if override_field == "override_command_timeout_seconds":
+			if cint(value):
+				effective[target_field] = cint(value)
+			continue
+		if value:
+			effective[target_field] = value
+
+	for override_field, target_field in PROJECT_SETTINGS_TRISTATE_OVERRIDES.items():
+		value = registry.get(override_field)
+		if value == "Enabled":
+			effective[target_field] = 1
+		elif value == "Disabled":
+			effective[target_field] = 0
+
+	return effective
+
+
 def publish_update(ai_command):
 	"""Push the latest dashboard snapshot for ai_command over realtime."""
 	data = get_dashboard_data(ai_command)
@@ -997,14 +1216,17 @@ def update_step(
 			step_doc.status = status
 			if status == "Running" and not step_doc.started_at:
 				step_doc.started_at = now_datetime()
-			if status in ("Completed", "Failed", "Skipped"):
+			if status in ("Completed", "Failed", "Skipped", "Warning"):
 				step_doc.completed_at = now_datetime()
 				step_doc.is_live = 0
 			if status == "Failed":
 				step_doc.has_error = 1
-			elif status == "Completed":
+			elif status in ("Completed", "Warning"):
 				# A later successful retry should clear a stale error flag from an
-				# earlier failed attempt of this same step.
+				# earlier failed attempt of this same step. Warning is a
+				# non-blocking outcome (e.g. Workspace Validation with
+				# enforce_workspace_validation disabled) — not the same as
+				# has_error, which is reserved for a genuine blocking failure.
 				step_doc.has_error = 0
 
 		if progress is not None:
@@ -1332,6 +1554,36 @@ def summarize_errors(ai_command):
 	}
 
 
+def summarize_warnings(ai_command):
+	"""15.4.7: return a concise dict describing a current non-blocking
+	Workspace Validation warning for this command, or None if there isn't
+	one. Deliberately independent of summarize_errors/get_failed_step — a
+	command can have a warning_summary without ever having a failed_step, and
+	the two are never both populated for the same command (a genuine blocking
+	failure always takes the error_summary path instead — see
+	mark_ready_for_frontend_testing)."""
+	step_matches = frappe.get_all(
+		"AI Execution Step",
+		filters={"ai_command": ai_command, "step_name": STEP_NAMES["workspace_validate"], "status": "Warning"},
+		fields=["error_summary", "current_message"],
+		order_by="creation desc",
+		limit=1,
+	)
+	if not step_matches:
+		return None
+
+	step = step_matches[0]
+	return {
+		"step": STEP_NAMES["workspace_validate"],
+		"cause": step.get("error_summary") or step.get("current_message") or "Workspace validation failed",
+		"suggested_fix": (
+			"Review the listed Workspace items in the Workspace Validation step log and Runtime Audit, "
+			"then re-run Workspace Synchronization/Validation once corrected. Enforce Workspace Validation "
+			"is currently disabled, so this did not block the build."
+		),
+	}
+
+
 def _compute_mvp_readiness():
 	"""Static/lightweight readiness checklist. Never actually runs the pipeline —
 	only verifies the prerequisites each stage needs to have a chance of working,
@@ -1570,6 +1822,53 @@ def _looks_like_unsupported_flag(result):
 	return any(marker in combined for marker in markers)
 
 
+def _tail_lines(text, limit=100):
+	"""Return the last `limit` lines of text, noting how many earlier lines were
+	dropped. Safety cap for embedding raw process output in a failure report —
+	the untruncated output still lives in the step's own log_output field."""
+	if not text:
+		return "(no output captured)"
+	lines = text.splitlines()
+	if len(lines) <= limit:
+		return text
+	dropped = len(lines) - limit
+	return f"... [{dropped} earlier line(s) omitted — see step log for full output] ...\n" + "\n".join(lines[-limit:])
+
+
+def _display_command(command_args, prompt_text):
+	"""Render a subprocess argv list as a readable command line for diagnostics,
+	swapping the (potentially huge) compiled prompt argument for its length
+	instead of dumping the whole prompt into the command line too."""
+	display_args = []
+	for arg in command_args:
+		display_args.append(f"<prompt: {len(prompt_text)} chars>" if arg == prompt_text else shlex.quote(str(arg)))
+	return " ".join(display_args)
+
+
+def _format_claude_failure_report(reason, result, command_args, prompt, cwd, agent_code, agent_name, prompt_template_used, compiled_prompt):
+	"""Build the full Claude Code Agent failure diagnostic (exit code, the exact
+	command/cwd, the selected agent, the prompt template + a compiled-prompt
+	preview, and the last 100 lines of output) so a failed execution's audit
+	timeline, Runtime Error section, Build Controller failure_reason, and Agent
+	Memory error record all show the real underlying reason instead of just an
+	exit code. Handed to _handle_failure unchanged by the caller — this only
+	adds detail, it never suppresses or replaces the failure itself."""
+	returncode = result.get("returncode")
+	combined_output = f"{result.get('stdout') or ''}\n{result.get('stderr') or ''}".strip()
+
+	return (
+		f"{reason}\n\n"
+		f"Return Code: {returncode if returncode is not None else '(timed out — process killed)'}\n"
+		f"Command Executed: {_display_command(command_args, prompt)}\n"
+		f"Working Directory: {cwd}\n"
+		f"Selected Agent Code: {agent_code or '(none)'}\n"
+		f"Selected Agent Name: {agent_name or '(none)'}\n"
+		f"Prompt Template Used: {prompt_template_used or '(none — identity/permissions only)'}\n"
+		f"Compiled Prompt Preview:\n{_short(compiled_prompt or prompt, 800)}\n\n"
+		f"Last 100 lines of Claude Code output (stdout/stderr combined):\n{_tail_lines(combined_output, 100)}"
+	)
+
+
 def _handle_failure(ai_command, step_name, error_message):
 	frappe.log_error(title="AI Factory Pipeline Failed", message=error_message[:4000])
 
@@ -1741,7 +2040,11 @@ def _run_pipeline_from_stage_body(ai_command, start_stage="preflight"):
 	command = frappe.get_doc("AI Command", ai_command)
 	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
 	mode_flags = EXECUTION_MODES.get(execution_mode, EXECUTION_MODES[DEFAULT_EXECUTION_MODE])
-	settings = get_settings()
+	# 15.3.3: resolved once here so the enable_test_execution/enable_bench_build/
+	# enable_bench_migrate gates below (and every stage function called from
+	# this loop, which each resolve their own effective settings the same way)
+	# see this command's project_app overrides, not just the factory-wide default.
+	settings = get_effective_settings(command.project_app)
 
 	if start_stage not in STAGE_ORDER:
 		start_stage = "preflight"
@@ -1765,7 +2068,7 @@ def _run_pipeline_from_stage_body(ai_command, start_stage="preflight"):
 			return
 
 		if execution_mode == "Plan Only":
-			for key in ("claude", "file_capture", "test", "build", "migrate"):
+			for key in ("claude", "file_capture", "test", "build", "migrate", "workspace_sync", "workspace_validate", "knowledge_update"):
 				update_step(ai_command, STEP_NAMES[key], status="Skipped", progress=0, message="Not applicable for Plan Only mode")
 			mark_ready_for_frontend_testing(ai_command)
 			return
@@ -1779,8 +2082,9 @@ def _run_pipeline_from_stage_body(ai_command, start_stage="preflight"):
 			_handle_failure(ai_command, STEP_NAMES["claude"], traceback.format_exc())
 			return
 		# run_controlled_development already called _handle_failure itself (with a
-		# friendly message, not a raw traceback) for a prompt-compilation failure —
-		# see PROMPT_COMPILE_FAILED_MESSAGE — so stop here rather than re-handling.
+		# detailed message, not a raw traceback) for a prompt-compilation failure or
+		# a Claude Code exit/timeout failure — see PROMPT_COMPILE_FAILED_MESSAGE and
+		# _format_claude_failure_report — so stop here rather than re-handling.
 		if (claude_result or {}).get("status") == "Failed":
 			return
 
@@ -1842,6 +2146,64 @@ def _run_pipeline_from_stage_body(ai_command, start_stage="preflight"):
 				status="Skipped",
 				progress=0,
 				message="Migration not requested for this execution mode/settings",
+			)
+
+	# 15.4.6 — Workspace Synchronization: Claude Code -> File Change Capture ->
+	# Migration -> Workspace Synchronization -> Workspace Validation -> Final
+	# Result. workspace_validate shares enable_workspace_sync with
+	# workspace_sync (validating a step that didn't run makes no sense as an
+	# independent toggle). Whether a failed run_workspace_validate raises
+	# (blocking, routed through _handle_failure like every other stage) or
+	# returns a non-blocking warning is controlled by
+	# AI Factory Settings.enforce_workspace_validation — see
+	# run_workspace_validate.
+	#
+	# 15.4.8 — Pipeline Restore: Knowledge Update is deliberately NOT in this
+	# sequence any more. It used to run here, before mark_ready_for_frontend_
+	# testing, as its own visible "Knowledge Engineer" pipeline stage — that
+	# made a slow/warning/failed knowledge capture look like it was blocking
+	# the build. Knowledge capture is now a background, post-processing
+	# activity kicked off from mark_ready_for_frontend_testing itself, strictly
+	# AFTER Final Result has already been decided and committed — see
+	# _enqueue_knowledge_capture / run_knowledge_capture_background. The
+	# underlying run_knowledge_update() function and its AI Execution Step
+	# ("Knowledge Update") row are unchanged and still fully audited; they are
+	# simply no longer part of this blocking dispatch sequence or of
+	# STAGE_ORDER.
+	if start_index <= STAGE_ORDER.index("workspace_sync"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["workspace_sync"]):
+			return
+		if cint(settings.enable_workspace_sync):
+			try:
+				run_workspace_sync(ai_command)
+			except Exception:
+				_handle_failure(ai_command, STEP_NAMES["workspace_sync"], traceback.format_exc())
+				return
+		else:
+			update_step(
+				ai_command,
+				STEP_NAMES["workspace_sync"],
+				status="Skipped",
+				progress=0,
+				message="Workspace synchronization disabled in settings",
+			)
+
+	if start_index <= STAGE_ORDER.index("workspace_validate"):
+		if stop_if_cancel_requested(ai_command, STEP_NAMES["workspace_validate"]):
+			return
+		if cint(settings.enable_workspace_sync):
+			try:
+				run_workspace_validate(ai_command)
+			except Exception:
+				_handle_failure(ai_command, STEP_NAMES["workspace_validate"], traceback.format_exc())
+				return
+		else:
+			update_step(
+				ai_command,
+				STEP_NAMES["workspace_validate"],
+				status="Skipped",
+				progress=0,
+				message="Workspace synchronization disabled in settings",
 			)
 
 	mark_ready_for_frontend_testing(ai_command)
@@ -2061,11 +2423,20 @@ def stream_process(command_args, cwd, timeout_seconds, step_name, ai_command):
 		command_args = shlex.split(command_args)
 	timeout_seconds = cint(timeout_seconds) or 900
 
+	# Live Terminal (15.3.5): source is a display label derived from step_name
+	# (defaults to "Runtime" for anything not in the map — defensive, not a
+	# gate), controller_name is looked up once here rather than per flush.
+	terminal_source = STEP_NAME_TO_TERMINAL_SOURCE.get(step_name, "Runtime")
+	terminal_controller_name = frappe.db.get_value("AI Command", ai_command, "build_controller")
+
 	if not os.path.isdir(cwd):
 		update_step(ai_command, step_name, status="Failed", progress=100, message=f"Working directory does not exist: {cwd}")
 		return {"returncode": -1, "stdout": "", "stderr": "", "timed_out": False}
 
 	update_step(ai_command, step_name, status="Running", progress=10, message=f"Starting {step_name}...")
+	emit_terminal_lines(
+		ai_command, terminal_controller_name, "Runtime", "command", [f"$ {_display_command(command_args, None)}"]
+	)
 
 	try:
 		process = subprocess.Popen(
@@ -2079,6 +2450,7 @@ def stream_process(command_args, cwd, timeout_seconds, step_name, ai_command):
 		)
 	except FileNotFoundError as e:
 		update_step(ai_command, step_name, status="Failed", progress=100, message=f"Command not found: {e}", error_summary=str(e))
+		emit_terminal_lines(ai_command, terminal_controller_name, "Runtime", "status", [f"Command not found: {e}"])
 		return {"returncode": -1, "stdout": "", "stderr": str(e), "timed_out": False}
 
 	timed_out_event = threading.Event()
@@ -2103,6 +2475,7 @@ def stream_process(command_args, cwd, timeout_seconds, step_name, ai_command):
 		nonlocal batch, last_flush
 		if batch:
 			append_live_log(ai_command, step_name, "\n".join(batch), progress=progress)
+			emit_terminal_lines(ai_command, terminal_controller_name, terminal_source, "stdout", batch)
 			batch = []
 		elif progress is not None:
 			update_step(ai_command, step_name, progress=progress, append_log=False)
@@ -2161,28 +2534,40 @@ def stream_process(command_args, cwd, timeout_seconds, step_name, ai_command):
 	update_step_duration(ai_command, step_name)
 
 	if timed_out:
+		timeout_message = f"{step_name} timed out after {timeout_seconds}s"
 		update_step(
 			ai_command,
 			step_name,
 			status="Failed",
 			progress=100,
-			message=f"{step_name} timed out after {timeout_seconds}s",
+			message=timeout_message,
 			error_summary=f"Timed out after {timeout_seconds}s",
 		)
+		emit_terminal_lines(ai_command, terminal_controller_name, "Runtime", "status", [timeout_message])
 		return {"returncode": None, "stdout": full_log or "", "stderr": "", "timed_out": True}
 
 	if returncode == 0:
-		update_step(ai_command, step_name, status="Completed", progress=100, message=f"{step_name} completed", exit_code=returncode)
+		completed_message = f"{step_name} completed"
+		update_step(ai_command, step_name, status="Completed", progress=100, message=completed_message, exit_code=returncode)
+		emit_terminal_lines(ai_command, terminal_controller_name, "Runtime", "status", [f"{completed_message} (exit code 0)"])
 	else:
 		tail = "\n".join((full_log or "").splitlines()[-5:])
+		exit_message = f"{step_name} exited with code {returncode}"
 		update_step(
 			ai_command,
 			step_name,
 			status="Failed",
 			progress=100,
-			message=f"{step_name} exited with code {returncode}",
+			message=exit_message,
 			exit_code=returncode,
 			error_summary=(f"Exit code {returncode}. {tail}" if tail else f"Exit code {returncode}"),
+		)
+		emit_terminal_lines(
+			ai_command,
+			terminal_controller_name,
+			"Runtime",
+			"status",
+			[exit_message] + (["Last output before exit:"] + tail.splitlines() if tail else []),
 		)
 
 	return {"returncode": returncode, "stdout": full_log or "", "stderr": "", "timed_out": False}
@@ -2226,6 +2611,27 @@ def create_cto_plan(ai_command):
 
 
 def _build_cto_plan(command, settings):
+	# 15.2.2 — Autonomous Build Controller: an execution the Build Controller
+	# started (command.roadmap_build set) gets its plan text from the
+	# roadmap build + its AI Factory CTO Plan instead of the generic
+	# CEO-command-based plan below — see
+	# ai_factory.ai_factory.build_controller.build_roadmap_execution_plan.
+	# Every other AI Command (roadmap_build empty — every freehand CEO
+	# Command, unaffected) takes the exact same path as before. Falls
+	# through to the generic plan on any failure, so a roadmap-plan bug can
+	# never break plan generation outright.
+	if command.roadmap_build:
+		try:
+			from ai_factory.ai_factory.build_controller import build_roadmap_execution_plan
+
+			roadmap_build_doc = frappe.get_doc("AI Factory Roadmap Build", command.roadmap_build)
+			cto_plan_doc = frappe.get_doc("AI Factory CTO Plan", command.cto_plan) if command.cto_plan else None
+			roadmap_plan = build_roadmap_execution_plan(roadmap_build_doc, cto_plan_doc, command.automation_mode)
+			if roadmap_plan:
+				return roadmap_plan
+		except Exception:
+			frappe.log_error(title="Roadmap Execution Plan Generation Failed", message=traceback.format_exc()[:4000])
+
 	site = frappe.local.site
 	target_app = command.project_app or settings.target_app_name or "ai_assistant"
 
@@ -2300,7 +2706,11 @@ def start_development_execution(ai_command, execution_mode=None):
 		create_audit_log(ai_command, "Safety Blocked", lock_message)
 		frappe.throw(RUNTIME_LOCK_ACTIVE_MESSAGE)
 
-	settings = get_settings()
+	# 15.3.3: resolved for this command's own project_app so a project with a
+	# longer override_command_timeout_seconds also gets a job_timeout ceiling
+	# generous enough to cover it (see timeout_seconds/job_timeout below).
+	project_app = frappe.db.get_value("AI Command", ai_command, "project_app")
+	settings = get_effective_settings(project_app)
 
 	def _write():
 		# Re-checked here, right before the lock is actually acquired, to close
@@ -2377,7 +2787,7 @@ def run_preflight_check(ai_command):
 
 	update_step(ai_command, STEP_NAMES["preflight"], status="Running", progress=20, message="Running preflight safety checks...")
 
-	settings = get_settings()
+	settings = get_effective_settings(command.project_app)
 	problems = []
 
 	if not settings.get("target_app_name"):
@@ -2504,9 +2914,16 @@ def run_controlled_development(ai_command):
 	(returning {"status": "Failed"} after calling _handle_failure directly, so
 	callers must stop the pipeline on that status — see
 	_run_pipeline_from_stage_body / _rerun_step_body) rather than raising a raw
-	traceback into the generic per-stage exception handler."""
-	settings = get_settings()
+	traceback into the generic per-stage exception handler.
+
+	15.3.2A: a non-zero Claude Code exit or a timeout follows the exact same
+	pattern — see _format_claude_failure_report — so the real return code,
+	command executed, cwd, selected agent, prompt template/preview, and last
+	100 lines of output all reach the audit timeline, Runtime Error section,
+	Build Controller failure_reason, and Agent Memory error record instead of
+	a bare "Claude Code exited with code N"."""
 	command = frappe.get_doc("AI Command", ai_command)
+	settings = get_effective_settings(command.project_app)
 	execution_mode = command.execution_mode or DEFAULT_EXECUTION_MODE
 	mode_flags = EXECUTION_MODES.get(execution_mode, EXECUTION_MODES[DEFAULT_EXECUTION_MODE])
 
@@ -2644,8 +3061,9 @@ def run_controlled_development(ai_command):
 	if mode_flags["requires_real_dev"] and cint(settings.enable_real_development):
 		real_dev_args = ["--permission-mode", "acceptEdits"]
 
+	executed_command_args = [claude_cmd, "--print", *real_dev_args, prompt]
 	result = stream_process(
-		[claude_cmd, "--print", *real_dev_args, prompt],
+		executed_command_args,
 		cwd=paths["target_app_path"],
 		timeout_seconds=timeout_seconds,
 		step_name=STEP_NAMES["claude"],
@@ -2654,33 +3072,70 @@ def run_controlled_development(ai_command):
 
 	if _looks_like_unsupported_flag(result):
 		append_log(ai_command, STEP_NAMES["claude"], "--print not supported by installed Claude Code CLI, retrying without it")
+		executed_command_args = [claude_cmd, *real_dev_args, prompt]
 		result = stream_process(
-			[claude_cmd, *real_dev_args, prompt],
+			executed_command_args,
 			cwd=paths["target_app_path"],
 			timeout_seconds=timeout_seconds,
 			step_name=STEP_NAMES["claude"],
 			ai_command=ai_command,
 		)
 
-	if result.get("timed_out"):
-		if assignment_name:
-			update_agent_assignment_status(
-				assignment_name,
-				"Failed",
-				error_message="Claude Code execution timed out",
-				timeline_message=f"{agent_name} failed Claude Code execution",
-			)
-		frappe.throw("Claude Code execution timed out")
+	# 15.3.2A — Claude Code failure diagnostics: a non-zero exit or a timeout no
+	# longer just raises a bare "Claude Code exited with code N" — that string is
+	# all _run_pipeline_from_stage_body's generic exception handler ever had to
+	# work with, so it's all the audit report, Build Controller failure_reason,
+	# and Agent Memory error record ever showed. Instead, build the full
+	# diagnostic (return code, command executed, cwd, selected agent, prompt
+	# template/preview, last 100 lines of output — see
+	# _format_claude_failure_report) and route it through _handle_failure
+	# directly, exactly like the prompt-compilation-failure branch above. This
+	# does not replace or swallow the failure — the step still ends Failed,
+	# requires_manual_review is still set, and a Runtime Error audit entry is
+	# still created — it only ensures the real cause travels with it instead of
+	# being discarded in favor of the exit code alone.
+	if result.get("timed_out") or result.get("returncode") != 0:
+		if result.get("timed_out"):
+			reason = f"Claude Code execution timed out after {timeout_seconds}s while running as {agent_name} ({agent_code})."
+		else:
+			reason = f"Claude Code exited with code {result.get('returncode')} while running as {agent_name} ({agent_code})."
 
-	if result.get("returncode") != 0:
+		failure_report = _format_claude_failure_report(
+			reason=reason,
+			result=result,
+			command_args=executed_command_args,
+			prompt=prompt,
+			cwd=paths["target_app_path"],
+			agent_code=agent_code,
+			agent_name=agent_name,
+			prompt_template_used=prompt_template_used,
+			compiled_prompt=compiled_prompt,
+		)
+
 		if assignment_name:
 			update_agent_assignment_status(
 				assignment_name,
 				"Failed",
-				error_message=f"Claude Code exited with code {result.get('returncode')}",
+				error_message=failure_report[:4000],
+				output=_short(result.get("stdout"), 4000),
 				timeline_message=f"{agent_name} failed Claude Code execution",
 			)
-		frappe.throw(f"Claude Code exited with code {result.get('returncode')}")
+
+		# Live Terminal (15.3.5): stream the real diagnostic — not just the
+		# bare exit code — before _handle_failure runs, so anyone watching the
+		# terminal live sees exactly what the audit report/error_summary get,
+		# in real time, tagged source="System" to distinguish it from Claude's
+		# own raw stdout (already streamed by stream_process above).
+		emit_terminal_lines(
+			ai_command,
+			frappe.db.get_value("AI Command", ai_command, "build_controller"),
+			"System",
+			"status",
+			failure_report.splitlines(),
+		)
+
+		_handle_failure(ai_command, STEP_NAMES["claude"], failure_report)
+		return {"status": "Failed"}
 
 	if assignment_name:
 		update_agent_assignment_status(
@@ -2755,9 +3210,11 @@ def capture_file_changes(ai_command):
 
 @frappe.whitelist()
 def run_tests(ai_command):
-	"""Run the configured test command (from AI Factory Settings only) from
+	"""Run the configured test command (from AI Factory Settings, or the
+	command's project_app override — see get_effective_settings) from
 	bench_path, streaming its output live into the Test Runner step."""
-	settings = get_settings()
+	project_app = frappe.db.get_value("AI Command", ai_command, "project_app")
+	settings = get_effective_settings(project_app)
 
 	def _write():
 		doc = frappe.get_doc("AI Command", ai_command)
@@ -2781,15 +3238,13 @@ def run_tests(ai_command):
 	output = trim_log((result.get("stdout") or "").strip(), cint(settings.max_log_chars) or 50000)
 	append_command_result(ai_command, "test_result", output or "(no output)")
 
-	test_project_app = frappe.db.get_value("AI Command", ai_command, "project_app")
-
 	if result.get("timed_out"):
 		create_learning_event(
 			agent_code="review_test_agent",
 			learning_type="Review Failed",
 			specialization_category="Testing",
 			summary="Test Runner timed out",
-			project_app=test_project_app,
+			project_app=project_app,
 			execution_id=ai_command,
 			is_positive=False,
 		)
@@ -2801,7 +3256,7 @@ def run_tests(ai_command):
 			learning_type="Review Failed",
 			specialization_category="Testing",
 			summary="Test Runner failed",
-			project_app=test_project_app,
+			project_app=project_app,
 			execution_id=ai_command,
 			is_positive=False,
 		)
@@ -2815,7 +3270,7 @@ def run_tests(ai_command):
 		learning_type="Review Passed",
 		specialization_category="Testing",
 		summary="Test Runner passed",
-		project_app=test_project_app,
+		project_app=project_app,
 		execution_id=ai_command,
 		is_positive=True,
 	)
@@ -2827,7 +3282,7 @@ def run_tests(ai_command):
 	# builds/migrates afterward.
 	create_agent_handoff(
 		execution_id=ai_command,
-		project_app=test_project_app,
+		project_app=project_app,
 		from_agent_code="review_test_agent",
 		to_agent_code="deployment_agent",
 		handoff_type="Review to Deployment",
@@ -2840,8 +3295,11 @@ def run_tests(ai_command):
 @frappe.whitelist()
 def run_build(ai_command):
 	"""Run AI Factory Settings.build_command (default: bench build) from bench_path,
-	streaming its output live into the Build Runner step."""
-	settings = get_settings()
+	streaming its output live into the Build Runner step. 15.3.3: resolves the
+	command's own project_app override_build_command/override_command_timeout_seconds
+	first, if set — see get_effective_settings."""
+	project_app = frappe.db.get_value("AI Command", ai_command, "project_app")
+	settings = get_effective_settings(project_app)
 
 	build_command_text = (settings.build_command or "bench build").strip()
 	validate_safe_command(build_command_text)
@@ -3014,9 +3472,15 @@ def run_migrate(ai_command):
 	the target site (see _ensure_app_installed_on_site) — this is the
 	"Deployment Agent" step that turns a newly created-but-inert app into one
 	that's really running on the site, for any execution mode that reaches
-	Migration Runner (Full Pipeline in particular)."""
-	settings = get_settings()
+	Migration Runner (Full Pipeline in particular).
+
+	15.3.3: resolves the command's own project_app overrides first, if
+	set — see get_effective_settings. In particular, site_name now honors
+	AI Factory Project App.site_name (added in 15.3.2 but, until now, only
+	ever read by the read-only resolve_project_environment helper — never by
+	an actual migrate/install-app run)."""
 	command = frappe.get_doc("AI Command", ai_command)
+	settings = get_effective_settings(command.project_app)
 
 	site_name = settings.get("site_name") or detect_site_name()
 	if command.project_app and command.project_app not in CORE_APPS_NEVER_TARGETABLE and site_name:
@@ -3086,7 +3550,276 @@ def run_migrate(ai_command):
 		is_positive=True,
 	)
 
+	# 15.4.9 — Workspace Synchronization for New Features (Requirement 7):
+	# `bench migrate` is also what re-syncs every app's Workspace JSON
+	# fixture from disk into the DB (frappe.model.sync) — recorded here,
+	# distinct from "Workspace Updated" (workspace_sync.py's own DB->fixture
+	# direction), so the Runtime Audit timeline shows both halves of the
+	# round trip explicitly.
+	create_audit_log(ai_command, "Workspace Migration Completed", "bench migrate completed — Workspace fixtures re-synced from disk")
+
 	return {"status": "Completed", "stdout": output}
+
+
+# 15.4.6 — Workspace Synchronization. Detection/sync/validate logic itself
+# lives in ai_factory.ai_factory.workspace_sync (leaf module); these three
+# functions are the pipeline-stage wrappers, shaped like run_migrate above —
+# resolve command state, do the work, write a result field, don't self-wrap
+# in try/except (the caller in _run_pipeline_from_stage_body already does).
+
+
+def run_workspace_sync(ai_command):
+	"""Detect real workspace impact from THIS execution's actual file changes
+	(AI Command.files_changed, captured by capture_file_changes after Claude
+	Code + Migration have run) and add whatever's missing to the target
+	app's Workspace. Never gated on the linked CTO Plan's own
+	workspace_impact_expected prediction — that flag is advisory-only (see
+	workspace_sync.py's module docstring); this always re-checks the real
+	diff, which is strictly more reliable than a pre-execution guess."""
+	command = frappe.get_doc("AI Command", ai_command)
+	update_step(ai_command, STEP_NAMES["workspace_sync"], status="Running", progress=20, message="Detecting workspace impact...")
+
+	detected = detect_workspace_impact_from_diff(command.files_changed or "")
+
+	if not detected:
+		append_command_result(ai_command, "workspace_sync_result", "No workspace-relevant files changed.")
+		update_step(
+			ai_command, STEP_NAMES["workspace_sync"], status="Completed", progress=100, message="No workspace-relevant files changed"
+		)
+		return {"status": "Completed", "detected": []}
+
+	create_audit_log(
+		ai_command,
+		"Workspace Impact Detected",
+		f"{len(detected)} workspace-relevant change(s) detected",
+		event_details=json.dumps(detected)[:4000],
+	)
+	create_audit_log(ai_command, "Workspace Synchronization Started", f"Synchronizing {command.project_app}'s Workspace")
+	update_step(ai_command, STEP_NAMES["workspace_sync"], progress=60, message="Updating workspace...")
+
+	result = sync_workspace_for_app(command.project_app, detected)
+
+	summary = (
+		f"Workspace: {result.get('workspace') or '(none found)'}\n"
+		f"Added: {len(result.get('added') or [])}\n"
+		f"Already present: {len(result.get('skipped_duplicate') or [])}\n"
+	)
+	if result.get("reason"):
+		summary += f"Reason: {result['reason']}\n"
+	append_command_result(ai_command, "workspace_sync_result", summary)
+
+	create_audit_log(
+		ai_command,
+		"Workspace Updated",
+		f"{len(result.get('added') or [])} entrie(s) added, {len(result.get('skipped_duplicate') or [])} already present",
+		event_details=json.dumps(result)[:4000],
+	)
+
+	update_step(ai_command, STEP_NAMES["workspace_sync"], status="Completed", progress=100, message="Workspace synchronization completed")
+	return {"status": "Completed", "detected": detected, "result": result}
+
+
+def run_workspace_validate(ai_command):
+	"""Re-derives `detected` itself from AI Command.files_changed, fresh —
+	does not rely on in-process state from run_workspace_sync, since every
+	stage in this pipeline is independently resumable/retryable by design
+	(rerun_step can invoke this stage on its own)."""
+	command = frappe.get_doc("AI Command", ai_command)
+	update_step(
+		ai_command, STEP_NAMES["workspace_validate"], status="Running", progress=30, message="Validating workspace synchronization..."
+	)
+	create_audit_log(ai_command, "Workspace Validation Started", f"Validating {command.project_app}'s Workspace")
+
+	def _set_validation_status(status):
+		def _write():
+			doc = frappe.get_doc("AI Command", ai_command)
+			doc.workspace_validation_status = status
+			doc.save(ignore_permissions=True)
+			frappe.db.commit()
+
+		run_with_deadlock_retry(_write)
+
+	detected = detect_workspace_impact_from_diff(command.files_changed or "")
+
+	if not detected:
+		_set_validation_status("Not Required")
+		create_audit_log(ai_command, "Workspace Validation Passed", "No workspace impact detected — nothing to validate")
+		update_step(
+			ai_command,
+			STEP_NAMES["workspace_validate"],
+			status="Completed",
+			progress=100,
+			message="No workspace impact — validation not required",
+		)
+		return {"status": "Completed", "passed": True}
+
+	# 15.4.9: pass the driving CTO Plan (if any) so validate_workspace_sync
+	# can also check Requirement 5's "Role visibility is correct" against
+	# that plan's AI Factory CTO Plan Workspace Item records — a no-op for
+	# any command with no linked CTO Plan (freehand CEO Commands).
+	result = validate_workspace_sync(command.project_app, detected, cto_plan=command.cto_plan)
+
+	if result["passed"]:
+		_set_validation_status("Passed")
+		create_audit_log(ai_command, "Workspace Validation Passed", "Workspace validation passed")
+		update_step(ai_command, STEP_NAMES["workspace_validate"], status="Completed", progress=100, message="Workspace validation passed")
+		return {"status": "Completed", "passed": True}
+
+	problems_text = "\n- ".join(result["problems"])
+	corrective_action = (
+		"Recommended corrective action: run Workspace Synchronization again for "
+		f"{command.project_app}, add the missing/invalid items listed above to its "
+		"Workspace, then re-run Workspace Validation."
+	)
+	error_message = f"Workspace validation failed:\n- {problems_text}\n\n{corrective_action}"
+
+	create_audit_log(
+		ai_command,
+		"Workspace Validation Failed",
+		"; ".join(result["problems"])[:140],
+		event_details=f"{error_message}"[:4000],
+	)
+
+	settings = get_effective_settings(command.project_app)
+
+	if cint(settings.get("enforce_workspace_validation")):
+		_set_validation_status("Failed")
+		frappe.throw(error_message)
+
+	# 15.4.7 — enforce_workspace_validation is disabled: the failure is fully
+	# recorded (status field, step, audit trail) but must not fail Final
+	# Result, and must not raise — the caller (the pipeline dispatcher)
+	# continues on exactly as if this stage had returned normally. (15.4.8:
+	# the next stage after this is Final Result itself — see STAGE_ORDER —
+	# not Knowledge Update, which no longer runs here at all.)
+	_set_validation_status("Failed (Non-Blocking)")
+	create_audit_log(
+		ai_command,
+		"Workspace Validation Non-Blocking",
+		"Enforce Workspace Validation is disabled — build allowed to continue",
+		event_details=error_message[:4000],
+		step_name=STEP_NAMES["workspace_validate"],
+		status="Warning",
+	)
+	update_step(
+		ai_command,
+		STEP_NAMES["workspace_validate"],
+		status="Warning",
+		progress=100,
+		message="Completed With Warning — workspace validation failed but did not block build completion",
+		error_summary=error_message[:140],
+	)
+	return {
+		"status": "Warning",
+		"passed": False,
+		"blocking": False,
+		"message": error_message,
+	}
+
+
+WORKSPACE_SYNC_POLICY_MEMORY_CODE = "workspace_synchronization_policy"
+
+
+def run_knowledge_update(ai_command):
+	"""Idempotent upsert of one evergreen AI Factory Agent Memory record
+	(memory_scope=Global) capturing the Workspace Synchronization Policy /
+	Builder Completion Rules / Definition of Done / Future Workspace
+	Standards this build establishes — deliberately an upsert, not a fresh
+	insert per execution (every other create_agent_memory call site in this
+	app inserts a new row each time; this one evergreen policy note is the
+	documented exception, see workspace_sync.py's module docstring — must
+	not be copied as a general pattern elsewhere). A narrow update-vs-insert
+	race between two concurrent executions both hitting this step is
+	accepted as low-frequency and contained, not engineered around.
+
+	15.4.8 — Pipeline Restore: called only from run_knowledge_capture_background,
+	strictly AFTER mark_ready_for_frontend_testing has already decided and
+	committed Final Result — never from the blocking pipeline dispatch. Still
+	never raises (matches memory.py's own explicit principle that
+	memory-keeping must never be able to break anything it's observing), but
+	now also reports whether the write actually succeeded via its return value
+	(status "Completed" vs "Warning") so the caller can log an accurate
+	Knowledge Capture Completed/Warning audit event — this function's own
+	AI Execution Step row is background/informational either way and never
+	feeds back into Final Result."""
+	from ai_factory.ai_factory.memory import _contains_sensitive_content
+
+	update_step(ai_command, STEP_NAMES["knowledge_update"], status="Running", progress=50, message="Updating AI Factory knowledge...")
+
+	summary = (
+		"Workspace Synchronization Policy, Builder Completion Rules, Definition of Done, and Future "
+		"Workspace Standards (Roadmap Build 15.4.6)."
+	)
+	details = (
+		"Workspace Synchronization Policy: every roadmap build that creates or modifies a DocType, "
+		"Report, Page, Dashboard, Settings doctype, Number Card, or other user-facing navigation must "
+		"synchronize the target app's Workspace before the build is marked complete.\n\n"
+		"Builder Completion Rules: a user-facing feature is not complete until it is reachable from the "
+		"Workspace — Workspace Synchronization and Workspace Validation both run automatically after "
+		"Migration (as part of the Deployment Agent stage). Knowledge capture runs afterward, as a "
+		"background/post-processing activity — it never blocks or changes Final Result.\n\n"
+		"Definition of Done: every user-facing feature visible from the Workspace; workspace "
+		"synchronization completed; migration completed; Runtime Audit updated; Knowledge Center "
+		"(Agent Memory) updated in the background after Final Result.\n\n"
+		"Future Workspace Standards: add new DocTypes/Reports/Pages into the target app's existing "
+		"Workspace via its existing links/shortcuts — never a second Workspace architecture; prefer one "
+		"well-known catch-all card over guessing which existing card an item belongs in; drift "
+		"reconciliation runs on an hourly sweep, not on every build."
+	)
+
+	error_text = None
+	try:
+		if _contains_sensitive_content(details):
+			details = None
+
+		if frappe.db.exists("AI Factory Agent Memory", WORKSPACE_SYNC_POLICY_MEMORY_CODE):
+
+			def _update():
+				doc = frappe.get_doc("AI Factory Agent Memory", WORKSPACE_SYNC_POLICY_MEMORY_CODE)
+				doc.memory_summary = summary
+				doc.memory_details = details
+				doc.last_used_at = now_datetime()
+				doc.usage_count = cint(doc.usage_count) + 1
+				doc.save(ignore_permissions=True)
+				frappe.db.commit()
+
+			run_with_deadlock_retry(_update)
+		else:
+
+			def _insert():
+				doc = frappe.new_doc("AI Factory Agent Memory")
+				doc.memory_title = "Workspace Synchronization Policy"
+				doc.memory_code = WORKSPACE_SYNC_POLICY_MEMORY_CODE
+				doc.agent_code = "knowledge_engineer"
+				doc.memory_type = "Coding Standard"
+				doc.memory_scope = "Global"
+				doc.memory_summary = summary
+				doc.memory_details = details
+				doc.source_type = "Execution"
+				doc.source_reference = ai_command
+				doc.is_active = 1
+				doc.created_from_execution = 1
+				doc.insert(ignore_permissions=True)
+				frappe.db.commit()
+
+			run_with_deadlock_retry(_insert)
+	except Exception:
+		error_text = traceback.format_exc()
+		frappe.log_error(title="AI Factory Knowledge Update Failed", message=error_text[:4000])
+
+	if error_text:
+		update_step(
+			ai_command,
+			STEP_NAMES["knowledge_update"],
+			status="Warning",
+			progress=100,
+			message="Knowledge update finished with a warning — memory record could not be fully saved",
+			error_summary=error_text[:140],
+		)
+		return {"status": "Warning", "blocking": False, "error": error_text}
+
+	update_step(ai_command, STEP_NAMES["knowledge_update"], status="Completed", progress=100, message="Knowledge updated")
+	return {"status": "Completed", "blocking": False}
 
 
 @frappe.whitelist()
@@ -3102,14 +3835,43 @@ def mark_ready_for_frontend_testing(ai_command):
 	# Exclude Final Result itself — it's the outcome reporter we're about to set,
 	# not a pipeline stage, and after a successful retry_failed_step it can still
 	# carry a stale "Failed" status from the earlier failed attempt.
-	failed = [s for s in steps if s.status == "Failed" and s.step_name != STEP_NAMES["result"]]
-	final_status = "Failed" if failed else "Completed"
+	#
+	# 15.4.8 — Pipeline Restore: also exclude Knowledge Update — it now runs as
+	# background post-processing strictly AFTER this function returns (see
+	# _enqueue_knowledge_capture), so on first pass its step is just sitting at
+	# the doctype default ("Waiting") anyway; the exclusion is what guarantees
+	# that on a LATER retry of some earlier stage, a stale Warning/Completed
+	# status left behind by a previous background knowledge-capture run can
+	# never retroactively flip this execution's Final Result.
+	non_blocking_steps = (STEP_NAMES["result"], STEP_NAMES["knowledge_update"])
+	failed = [s for s in steps if s.status == "Failed" and s.step_name not in non_blocking_steps]
+	# 15.4.7: a step left at "Warning" (currently only ever Workspace
+	# Validation, with enforce_workspace_validation disabled) is a recorded,
+	# non-blocking problem — genuine blocking failures (Claude Code, tests,
+	# build, migrate, safety, any other runtime exception) still always land
+	# in `failed` above and always win, regardless of any warning also present.
+	warned = [s for s in steps if s.status == "Warning" and s.step_name not in non_blocking_steps]
+
+	if failed:
+		final_status = "Failed"
+	elif warned:
+		final_status = "Completed With Warnings"
+	else:
+		final_status = "Completed"
+
+	warning_note = (
+		"\n\n## Warnings\nWorkspace Validation failed but did not block build completion "
+		"(Enforce Workspace Validation is disabled). See the Workspace Validation step log "
+		"and Runtime Audit for the full validation error.\n"
+		if final_status == "Completed With Warnings"
+		else ""
+	)
 
 	summary = f"""# Execution {final_status}
 
 ## Status
 {final_status}
-
+{warning_note}
 ## Files Changed
 {_short(command.files_changed)}
 
@@ -3146,21 +3908,236 @@ Yes
 	# leave the execution lock stuck on.
 	run_with_deadlock_retry(_write)
 
-	update_command_runtime_health(
-		ai_command,
-		"Healthy" if final_status == "Completed" else "Warning",
-		"Execution completed" if final_status == "Completed" else "Execution finished with a failed step",
-	)
+	if final_status == "Completed":
+		health_status, health_message = "Healthy", "Execution completed"
+	elif final_status == "Completed With Warnings":
+		health_status, health_message = "Warning", "Execution completed with a non-blocking Workspace Validation warning"
+	else:
+		health_status, health_message = "Warning", "Execution finished with a failed step"
 
-	update_step(ai_command, STEP_NAMES["result"], status="Completed", progress=100, message="Ready for frontend manual testing")
+	update_command_runtime_health(ai_command, health_status, health_message)
+
+	update_step(
+		ai_command,
+		STEP_NAMES["result"],
+		status="Completed",
+		progress=100,
+		message="Ready for frontend manual testing"
+		if final_status != "Completed With Warnings"
+		else "Ready for frontend manual testing — completed with a non-blocking Workspace Validation warning",
+	)
 
 	if final_status == "Completed":
 		create_audit_log(ai_command, "Execution Completed", "Execution completed — ready for frontend manual testing")
+	elif final_status == "Completed With Warnings":
+		create_audit_log(
+			ai_command,
+			"Execution Completed",
+			"Execution completed with warnings — Workspace Validation did not block build completion",
+			status="Completed With Warnings",
+		)
 
 	calculate_readiness_score(ai_command)
 	_safe_generate_audit_report(ai_command)
 
+	# 15.4.8 — Pipeline Restore: knowledge capture runs strictly AFTER Final
+	# Result above has already been decided and committed — a background,
+	# post-processing activity, never a visible pipeline stage or a blocking
+	# dependency. Skipped for a genuinely Failed execution (nothing useful to
+	# capture) and for Plan Only mode (nothing was built/changed) — both
+	# already matched the pre-15.4.8 behavior for this step.
+	if final_status != "Failed" and command.execution_mode != "Plan Only":
+		_enqueue_knowledge_capture(ai_command)
+
 	return {"ai_command": ai_command, "status": final_status}
+
+
+def _enqueue_knowledge_capture(ai_command):
+	"""15.4.8 — Pipeline Restore: schedule run_knowledge_capture_background as
+	a genuine background job (queue="short", enqueue_after_commit=True) rather
+	than calling it inline — so a slow, warning, or failing knowledge capture
+	can never delay or retroactively affect the Final Result that
+	mark_ready_for_frontend_testing already committed before this is called.
+	Best-effort: an enqueue failure (e.g. queue backend down) is logged, never
+	raised — it must not be able to turn an otherwise-successful build into
+	anything else."""
+	try:
+		frappe.enqueue(
+			"ai_factory.ai_factory.runtime.run_knowledge_capture_background",
+			queue="short",
+			timeout=300,
+			enqueue_after_commit=True,
+			ai_command=ai_command,
+		)
+	except Exception:
+		frappe.log_error(title="AI Factory Knowledge Capture Enqueue Failed", message=traceback.format_exc()[:4000])
+
+
+@frappe.whitelist()
+def run_knowledge_capture_background(ai_command):
+	"""15.4.8 — Pipeline Restore: the Knowledge Engineer's actual work
+	(run_knowledge_update), run as a background/post-processing job strictly
+	after Final Result has already been decided (see
+	mark_ready_for_frontend_testing / _enqueue_knowledge_capture) — never a
+	visible pipeline stage, never counted in overall progress, and never able
+	to change a Completed/Completed With Warnings build to anything else.
+
+	Records its own outcome in the Runtime Audit timeline (Knowledge Capture
+	Started/Completed/Warning/Failed Non-Blocking) independently of the
+	execution's own audit trail. Never raises — an uncaught exception here
+	would only fail this one background job, but the outer try/except plus
+	run_knowledge_update's own internal one mean a queue-level or DB hiccup
+	still always produces a "Failed Non-Blocking" audit entry instead of a
+	silent, unexplained gap."""
+	if not frappe.db.exists("AI Command", ai_command):
+		return {"status": "Skipped", "reason": "AI Command not found"}
+
+	settings = get_settings()
+	if not cint(settings.enable_knowledge_update):
+		update_step(
+			ai_command, STEP_NAMES["knowledge_update"], status="Skipped", progress=0, message="Knowledge update disabled in settings"
+		)
+		return {"status": "Skipped"}
+
+	create_audit_log(
+		ai_command,
+		"Knowledge Capture Started",
+		"Starting background knowledge capture",
+		step_name=STEP_NAMES["knowledge_update"],
+	)
+
+	try:
+		result = run_knowledge_update(ai_command) or {}
+	except Exception:
+		error_text = traceback.format_exc()
+		frappe.log_error(title="AI Factory Knowledge Capture Failed", message=error_text[:4000])
+		update_step(
+			ai_command,
+			STEP_NAMES["knowledge_update"],
+			status="Warning",
+			progress=100,
+			message="Knowledge capture failed (non-blocking) — see Runtime Audit",
+			error_summary=error_text[:140],
+		)
+		create_audit_log(
+			ai_command,
+			"Knowledge Capture Failed Non-Blocking",
+			"Knowledge capture failed but did not affect Final Result",
+			event_details=error_text[:4000],
+			step_name=STEP_NAMES["knowledge_update"],
+			status="Warning",
+		)
+		return {"status": "Failed Non-Blocking", "blocking": False}
+
+	if result.get("status") == "Warning":
+		create_audit_log(
+			ai_command,
+			"Knowledge Capture Warning",
+			"Knowledge capture completed with a warning — did not affect Final Result",
+			event_details=(result.get("error") or "")[:4000],
+			step_name=STEP_NAMES["knowledge_update"],
+			status="Warning",
+		)
+	else:
+		create_audit_log(
+			ai_command,
+			"Knowledge Capture Completed",
+			"Background knowledge capture completed",
+			step_name=STEP_NAMES["knowledge_update"],
+		)
+
+	return result
+
+
+@frappe.whitelist()
+def recalculate_final_result(ai_command):
+	"""15.4.7 — safe administrative recovery for a command that was marked
+	Failed solely because Workspace Validation was still being enforced as
+	blocking at the time (e.g. Enforce Workspace Validation has since been
+	turned off). Never touches the original audit trail — the Runtime Error /
+	Workspace Validation Failed entries from that run are left exactly as
+	they were; this only adds one new audit entry and updates the command's
+	current status/final_result.
+
+	Deliberately narrow: only ever fires when every stage other than
+	Workspace Validation (and Final Result itself) already Completed/Skipped,
+	the command's recorded failed_step is Workspace Validation, and
+	Enforce Workspace Validation is currently disabled — never touches a
+	command that failed for any other reason, and never runs while
+	enforcement is on."""
+	settings = get_settings()
+	if cint(settings.enforce_workspace_validation):
+		frappe.throw("Cannot recalculate: Enforce Workspace Validation is currently enabled.")
+
+	command = frappe.get_doc("AI Command", ai_command)
+	if command.status != "Failed":
+		frappe.throw("Recalculate Final Result is only available for a Failed execution.")
+
+	if command.failed_step != STEP_NAMES["workspace_validate"]:
+		frappe.throw("Recalculate Final Result is only available when Workspace Validation was the recorded failure.")
+
+	steps = frappe.get_all(
+		"AI Execution Step", filters={"ai_command": ai_command}, fields=["step_name", "status"], order_by="creation asc"
+	)
+	# 15.4.8: Knowledge Update is excluded too — it's background post-processing
+	# that never even runs for a Failed command (see mark_ready_for_frontend_
+	# testing), so it's still sitting at its untouched default status here and
+	# must not block recalculation.
+	other_stages = [
+		s
+		for s in steps
+		if s.step_name not in (STEP_NAMES["workspace_validate"], STEP_NAMES["result"], STEP_NAMES["knowledge_update"])
+	]
+	if any(s.status not in ("Completed", "Skipped") for s in other_stages):
+		frappe.throw("Recalculate Final Result is only available once every other stage has completed successfully.")
+
+	original_error = command.error_summary or ""
+
+	def _write():
+		doc = frappe.get_doc("AI Command", ai_command)
+		doc.status = "Completed With Warnings"
+		doc.workspace_validation_status = "Failed (Non-Blocking)"
+		doc.failed_step = None
+		doc.final_result = (
+			"# Execution Completed With Warnings (Recalculated)\n\n"
+			"Workspace Validation failed but did not block build completion "
+			"(Enforce Workspace Validation is disabled).\n\n"
+			f"## Original Error\n{original_error}"
+		)
+		doc.requires_manual_review = 1
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+
+	run_with_deadlock_retry(_write)
+
+	update_step(
+		ai_command,
+		STEP_NAMES["workspace_validate"],
+		status="Warning",
+		progress=100,
+		message="Completed With Warning — recalculated: workspace validation failed but does not block this build",
+	)
+	update_step(
+		ai_command,
+		STEP_NAMES["result"],
+		status="Completed",
+		progress=100,
+		message="Recalculated: Completed With Warnings",
+	)
+
+	create_audit_log(
+		ai_command,
+		"Final Result Recalculated",
+		"Final Result recalculated to Completed With Warnings (Workspace Validation non-blocking)",
+		event_details=original_error[:4000],
+		status="Completed With Warnings",
+	)
+
+	update_command_runtime_health(ai_command, "Warning", "Execution completed with a non-blocking Workspace Validation warning")
+	publish_update(ai_command)
+	_safe_generate_audit_report(ai_command)
+
+	return {"ai_command": ai_command, "status": "Completed With Warnings"}
 
 
 @frappe.whitelist()
@@ -3415,8 +4392,9 @@ def refresh_dashboard(ai_command=None):
 	the latest active Agent Handoffs (see get_recent_handoffs), a rolled-up
 	learning/specialization summary (see get_specialization_dashboard_summary),
 	a rolled-up certification/readiness summary (see
-	get_certification_dashboard_summary), and a rolled-up role-profile
-	completeness summary (see get_role_profile_dashboard_summary)."""
+	get_certification_dashboard_summary), a rolled-up role-profile
+	completeness summary (see get_role_profile_dashboard_summary), and a
+	rolled-up per-project health summary (see get_project_health_summary)."""
 	data = get_dashboard_data(ai_command)
 	target_command = (data.get("command") or {}).get("name") or ai_command
 
@@ -3425,6 +4403,9 @@ def refresh_dashboard(ai_command=None):
 	data["step_summary"] = summarize_step_logs(target_command) if target_command else []
 	data["active_executions"] = get_active_executions()
 	data["error_summary"] = summarize_errors(target_command) if target_command else None
+	# 15.4.7 — non-blocking Workspace Validation warning, when there is no
+	# blocking failure at all (error_summary above already covers that case).
+	data["warning_summary"] = summarize_warnings(target_command) if target_command else None
 	data["test_command_templates"] = get_test_command_templates()
 	data["agent_assignments"] = get_execution_agent_assignments(target_command) if target_command else []
 	# 15.1.4 — latest active memories overall (not scoped to target_command),
@@ -3454,6 +4435,61 @@ def refresh_dashboard(ai_command=None):
 	# own docstring for why it's permission-agnostic); never a raw agent
 	# listing.
 	data["role_profile_summary"] = get_role_profile_dashboard_summary()
+	# 15.2.0 — Roadmap Runner foundation: rolled-up progress only (see
+	# get_roadmap_progress's own docstring for why it never raises); purely
+	# informational for the Development Roadmap card, never executes anything.
+	from ai_factory.ai_factory.roadmap import get_roadmap_progress
+
+	data["roadmap_progress"] = get_roadmap_progress()
+
+	# 15.2.1 — AI CTO Planning Engine: attach the latest plan for the
+	# roadmap's next build (if any) onto the same roadmap_progress payload.
+	# Wrapped defensively — a planning-lookup failure must never break the
+	# rest of the dashboard.
+	try:
+		next_build = (data["roadmap_progress"] or {}).get("next_build")
+		if next_build:
+			from ai_factory.ai_factory.cto_planning import get_latest_cto_plan
+
+			data["roadmap_progress"]["latest_plan"] = get_latest_cto_plan(build_version=next_build.get("build_version"))
+		else:
+			data["roadmap_progress"]["latest_plan"] = None
+	except Exception:
+		data["roadmap_progress"]["latest_plan"] = None
+
+	# 15.2.2 — Autonomous Build Controller: rolled-up controller status only
+	# (see get_build_controller_summary's own docstring for why it never
+	# raises); purely informational for the Build Controller card, never
+	# executes anything itself.
+	try:
+		from ai_factory.ai_factory.build_controller import get_build_controller_summary
+
+		data["build_controller_summary"] = get_build_controller_summary()
+	except Exception:
+		data["build_controller_summary"] = None
+
+	# 15.3.4 — Project Health Summary: rolled-up per-project health only
+	# (see get_project_health_summary's own docstring for why it never
+	# raises); never a raw per-execution listing.
+	try:
+		from ai_factory.ai_factory.project_health import get_project_health_summary
+
+		data["project_health_summary"] = get_project_health_summary()
+	except Exception:
+		data["project_health_summary"] = []
+
+	# 15.4.4 — Work Order Dashboard: this execution's own Work Orders (15.4.0),
+	# same "scoped to target_command" convention as agent_assignments above —
+	# a status-count summary (see get_work_order_summary's own docstring for
+	# why it never raises) plus the ordered list itself for the card's table.
+	try:
+		from ai_factory.ai_factory.work_order import get_work_order_summary, get_work_orders_for_command
+
+		data["work_order_summary"] = get_work_order_summary(target_command) if target_command else {"total": 0}
+		data["work_orders"] = get_work_orders_for_command(target_command) if target_command else []
+	except Exception:
+		data["work_order_summary"] = {"total": 0}
+		data["work_orders"] = []
 
 	return data
 
@@ -3665,15 +4701,28 @@ def generate_runtime_audit_report(ai_command):
 	logs = frappe.get_all(
 		"AI Runtime Audit Log",
 		filters={"ai_command": ai_command},
-		fields=["event_type", "event_message", "step_name", "status", "actor", "timestamp"],
+		fields=["event_type", "event_message", "event_details", "step_name", "status", "actor", "timestamp"],
 		order_by="timestamp asc",
 	)
-	timeline = (
-		"\n".join(
+
+	def _timeline_line(l):
+		line = (
 			f"- [{frappe.utils.format_datetime(l.timestamp, 'yyyy-MM-dd HH:mm:ss') if l.timestamp else ''}] "
 			f"{l.event_type}{' (' + l.step_name + ')' if l.step_name else ''}: {l.event_message or ''}"
-			for l in logs
 		)
+		# Runtime Error entries (and any other event carrying event_details, e.g. a
+		# roadmap prompt preview) are otherwise silently dropped from this report —
+		# only event_message (140 chars) was ever interpolated here, so a failed
+		# Claude Code Agent step used to show just its short summary even though
+		# the full diagnostic (_format_claude_failure_report) was sitting right
+		# there in event_details. Indent it as a sub-block under the timeline entry.
+		if l.event_details:
+			indented = "\n".join(f"    {row}" for row in l.event_details[:4000].splitlines())
+			line += f"\n{indented}"
+		return line
+
+	timeline = (
+		"\n".join(_timeline_line(l) for l in logs)
 		or "(no audit events recorded)"
 	)
 
@@ -3717,6 +4766,26 @@ def generate_runtime_audit_report(ai_command):
 		)
 	else:
 		claude_execution_text = "(no Builder agent assignment recorded for this execution)"
+
+	# 15.4.6 — Workspace Synchronization. workspace_impact_expected is the
+	# CTO Plan's advisory-only, pre-execution prediction (never a gate — see
+	# workspace_sync.py); workspace_sync_result/workspace_validation_status
+	# are this execution's real, diff-based outcome.
+	cto_plan_impact_text = "(no linked CTO Plan for this execution)"
+	if command.cto_plan:
+		plan_impact = frappe.db.get_value(
+			"AI Factory CTO Plan", command.cto_plan, ["workspace_impact_expected", "workspace_impact_notes"], as_dict=True
+		)
+		if plan_impact:
+			cto_plan_impact_text = (
+				f"{'Yes' if cint(plan_impact.workspace_impact_expected) else 'No'}"
+				f"{' — ' + plan_impact.workspace_impact_notes if plan_impact.workspace_impact_notes else ''}"
+			)
+	workspace_sync_text = (
+		f"- Workspace Impact Expected (CTO Plan, advisory-only): {cto_plan_impact_text}\n"
+		f"- Workspace Sync Result: {_short(command.workspace_sync_result, 500)}\n"
+		f"- Workspace Validation Status: {command.workspace_validation_status or 'Not Required'}"
+	)
 
 	# 15.1.4 — Agent Memory & Runtime Context Foundation. Looked up fresh here
 	# rather than passed in, so this reports the truth regardless of whether
@@ -3851,6 +4920,9 @@ def generate_runtime_audit_report(ai_command):
 
 ## Claude Code Execution
 {claude_execution_text}
+
+## Workspace Synchronization
+{workspace_sync_text}
 
 ## Agent Memory
 {memory_text}
@@ -3995,6 +5067,12 @@ _STAGE_KEY_TO_RUNNER = {
 	"test": run_tests,
 	"build": run_build,
 	"migrate": run_migrate,
+	"workspace_sync": run_workspace_sync,
+	"workspace_validate": run_workspace_validate,
+	# 15.4.8 — Pipeline Restore: "knowledge_update" is deliberately absent —
+	# it's no longer a resumable/retryable pipeline stage (see STAGE_ORDER).
+	# run_knowledge_update is still called, just from
+	# run_knowledge_capture_background instead of from here.
 }
 
 _STEP_NAME_TO_STAGE_KEY = {
@@ -4004,4 +5082,9 @@ _STEP_NAME_TO_STAGE_KEY = {
 	STEP_NAMES["test"]: "test",
 	STEP_NAMES["build"]: "build",
 	STEP_NAMES["migrate"]: "migrate",
+	STEP_NAMES["workspace_sync"]: "workspace_sync",
+	STEP_NAMES["workspace_validate"]: "workspace_validate",
+	# 15.4.8: "Knowledge Update" intentionally omitted — retry_failed_step /
+	# rerun_step now correctly refuse to retry it ("does not support retry")
+	# instead of trying to resume a STAGE_ORDER index it's no longer part of.
 }

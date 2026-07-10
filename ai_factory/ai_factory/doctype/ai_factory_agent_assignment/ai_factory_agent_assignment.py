@@ -19,7 +19,13 @@ create_learning_event) for whichever specialization category the agent's
 role/type maps to (see infer_specialization_category) — Skipped is
 deliberately not a learning signal, since it's neither a success nor a
 failure. Own try/except from the KPI hook, so a problem in either one can
-never block or affect the other."""
+never block or affect the other.
+
+15.4.2 (Work Order Assignment) adds an optional work_order back-link —
+reusing this same doctype for a Work Order's assignments rather than a
+second, duplicate one — plus validate_work_order_matches_execution as the
+same kind of safety net validate_agent_is_active already is for direct
+desk edits."""
 
 import frappe
 from frappe.model.document import Document
@@ -31,6 +37,7 @@ TERMINAL_ASSIGNMENT_STATUSES = ("Completed", "Failed", "Skipped")
 class AIFactoryAgentAssignment(Document):
 	def validate(self):
 		self.validate_agent_is_active()
+		self.validate_work_order_matches_execution()
 
 	def validate_agent_is_active(self):
 		if not self.agent:
@@ -43,6 +50,28 @@ class AIFactoryAgentAssignment(Document):
 		if agent.status in ("Disabled", "Retired") or not cint(agent.is_active):
 			frappe.throw(
 				f"'{self.agent}' is Disabled, Retired, or inactive and cannot be assigned to an execution."
+			)
+
+	def validate_work_order_matches_execution(self):
+		"""15.4.2: when this assignment is linked to a Work Order, that Work
+		Order's own ai_command must be the assignment's execution_id — auto-fills
+		execution_id from the Work Order when left blank (the common case for a
+		Work Order-first assignment created directly via the desk), and blocks a
+		mismatched pairing rather than silently recording it against the wrong
+		execution."""
+		if not self.work_order:
+			return
+
+		work_order_execution = frappe.db.get_value("AI Factory Work Order", self.work_order, "ai_command")
+		if work_order_execution is None:
+			frappe.throw(f"Work Order '{self.work_order}' does not exist.")
+
+		if not self.execution_id:
+			self.execution_id = work_order_execution
+		elif self.execution_id != work_order_execution:
+			frappe.throw(
+				f"Work Order '{self.work_order}' belongs to execution '{work_order_execution}', "
+				f"not '{self.execution_id}'."
 			)
 
 	def on_update(self):

@@ -1,0 +1,345 @@
+{
+ "actions": [],
+ "autoname": "field:plan_code",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "plan_title",
+  "plan_code",
+  "column_break_identity",
+  "roadmap",
+  "roadmap_build",
+  "section_build",
+  "build_version",
+  "build_title",
+  "column_break_build",
+  "planning_status",
+  "automation_mode",
+  "execution_scope",
+  "section_objective",
+  "objective",
+  "development_plan",
+  "technical_scope",
+  "section_agents",
+  "primary_agent",
+  "supporting_agents",
+  "column_break_agents",
+  "selected_agents_summary",
+  "section_dependencies",
+  "dependencies_summary",
+  "risk_summary",
+  "column_break_dependencies",
+  "approval_required",
+  "approval_reason",
+  "build_impact_type",
+  "workspace_impact_expected",
+  "workspace_impact_notes",
+  "workspace_update_summary",
+  "section_criteria",
+  "acceptance_criteria",
+  "validation_checklist",
+  "section_meta",
+  "created_from_roadmap",
+  "generated_at",
+  "column_break_meta",
+  "approved_by",
+  "approved_at",
+  "is_active"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "plan_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Plan Title",
+   "reqd": 1
+  },
+  {
+   "fieldname": "plan_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Plan Code",
+   "reqd": 1,
+   "unique": 1,
+   "description": "Lowercase snake_case, e.g. plan_15_2_1. Used as the record name."
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "roadmap",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Roadmap",
+   "options": "AI Factory Roadmap"
+  },
+  {
+   "fieldname": "roadmap_build",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Roadmap Build",
+   "options": "AI Factory Roadmap Build"
+  },
+  {
+   "fieldname": "section_build",
+   "fieldtype": "Section Break",
+   "label": "Build"
+  },
+  {
+   "fieldname": "build_version",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Build Version"
+  },
+  {
+   "fieldname": "build_title",
+   "fieldtype": "Data",
+   "label": "Build Title"
+  },
+  {
+   "fieldname": "column_break_build",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "planning_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Planning Status",
+   "options": "Draft\nReady\nBlocked\nApproved\nRejected\nSuperseded",
+   "reqd": 1
+  },
+  {
+   "default": "Manual",
+   "fieldname": "automation_mode",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Automation Mode",
+   "options": "Manual\nSemi-Autonomous\nAutonomous",
+   "reqd": 1
+  },
+  {
+   "default": "Full Pipeline",
+   "fieldname": "execution_scope",
+   "fieldtype": "Select",
+   "label": "Execution Scope",
+   "options": "Planning Only\nDevelopment\nReview Only\nFull Pipeline",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_objective",
+   "fieldtype": "Section Break",
+   "label": "Plan"
+  },
+  {
+   "fieldname": "objective",
+   "fieldtype": "Text Editor",
+   "label": "Objective"
+  },
+  {
+   "fieldname": "development_plan",
+   "fieldtype": "Text Editor",
+   "label": "Development Plan"
+  },
+  {
+   "fieldname": "technical_scope",
+   "fieldtype": "Text Editor",
+   "label": "Technical Scope"
+  },
+  {
+   "fieldname": "section_agents",
+   "fieldtype": "Section Break",
+   "label": "Agents"
+  },
+  {
+   "fieldname": "primary_agent",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Primary Agent",
+   "options": "AI Factory Agent"
+  },
+  {
+   "fieldname": "supporting_agents",
+   "fieldtype": "Small Text",
+   "label": "Supporting Agents"
+  },
+  {
+   "fieldname": "column_break_agents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "selected_agents_summary",
+   "fieldtype": "Text Editor",
+   "label": "Selected Agents Summary"
+  },
+  {
+   "fieldname": "section_dependencies",
+   "fieldtype": "Section Break",
+   "label": "Dependencies & Risk"
+  },
+  {
+   "fieldname": "dependencies_summary",
+   "fieldtype": "Text Editor",
+   "label": "Dependencies Summary"
+  },
+  {
+   "fieldname": "risk_summary",
+   "fieldtype": "Text Editor",
+   "label": "Risk Summary"
+  },
+  {
+   "fieldname": "column_break_dependencies",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "approval_required",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Approval Required"
+  },
+  {
+   "fieldname": "approval_reason",
+   "fieldtype": "Small Text",
+   "label": "Approval Reason"
+  },
+  {
+   "default": "Backend Only",
+   "description": "Classifies what this build actually changes, per the Workspace Synchronization for New Features Definition of Done (Roadmap Build 15.4.9). DocType/Report/Page/Dashboard/Settings all require a Workspace Update — see the linked AI Factory CTO Plan Workspace Item records below.",
+   "fieldname": "build_impact_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Build Impact Type",
+   "options": "Backend Only\nDocType\nReport\nPage\nDashboard\nWorkspace\nSettings\nAPI Only\nDocumentation Only"
+  },
+  {
+   "default": "0",
+   "description": "Predictive only, set during AI CTO Planning from a keyword scan of this plan's own text — never a gate on execution the way Approval Required is. The real, diff-based check runs later in the pipeline (Workspace Synchronization/Validation steps).",
+   "fieldname": "workspace_impact_expected",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Workspace Impact Expected"
+  },
+  {
+   "fieldname": "workspace_impact_notes",
+   "fieldtype": "Small Text",
+   "label": "Workspace Impact Notes"
+  },
+  {
+   "fieldname": "workspace_update_summary",
+   "fieldtype": "Text Editor",
+   "label": "Workspace Update Summary",
+   "description": "Human-readable summary of the AI Factory CTO Plan Workspace Item records generated for this plan — the actual structured rows are the source of truth (filter AI Factory CTO Plan Workspace Item by cto_plan), this is just a quick-glance rollup, same convention as Selected Agents Summary above.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_criteria",
+   "fieldtype": "Section Break",
+   "label": "Criteria",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "acceptance_criteria",
+   "fieldtype": "Text Editor",
+   "label": "Acceptance Criteria"
+  },
+  {
+   "fieldname": "validation_checklist",
+   "fieldtype": "Text Editor",
+   "label": "Validation Checklist"
+  },
+  {
+   "fieldname": "section_meta",
+   "fieldtype": "Section Break",
+   "label": "Metadata",
+   "collapsible": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "created_from_roadmap",
+   "fieldtype": "Check",
+   "label": "Created From Roadmap"
+  },
+  {
+   "fieldname": "generated_at",
+   "fieldtype": "Datetime",
+   "label": "Generated At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_meta",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_at",
+   "fieldtype": "Datetime",
+   "label": "Approved At",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [
+  {
+   "group": "Workspace",
+   "link_doctype": "AI Factory CTO Plan Workspace Item",
+   "link_fieldname": "cto_plan"
+  }
+ ],
+ "modified": "2026-07-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory CTO Plan",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

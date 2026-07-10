@@ -8,6 +8,7 @@
   "command_title",
   "project_app",
   "execution_mode",
+  "automation_mode",
   "column_break_status",
   "status",
   "risk_level",
@@ -18,6 +19,11 @@
   "command_message",
   "section_plan",
   "ai_cto_plan",
+  "section_roadmap_execution",
+  "roadmap_build",
+  "cto_plan",
+  "column_break_roadmap_execution",
+  "build_controller",
   "section_execution_details",
   "files_changed",
   "git_diff_summary",
@@ -25,6 +31,8 @@
   "test_result",
   "build_result",
   "migrate_result",
+  "workspace_sync_result",
+  "workspace_validation_status",
   "section_result",
   "final_result",
   "execution_summary",
@@ -85,6 +93,15 @@
    "options": "Planning Only\nDevelopment\nReview Only\nFull Pipeline"
   },
   {
+   "default": "Manual",
+   "description": "15.2.0 Roadmap Runner foundation — stored with the execution for future automatic roadmap planning. Manual behaves exactly as before; Semi-Autonomous/Autonomous do not change execution behavior yet.",
+   "fieldname": "automation_mode",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Automation Mode",
+   "options": "Manual\nSemi-Autonomous\nAutonomous"
+  },
+  {
    "fieldname": "column_break_status",
    "fieldtype": "Column Break"
   },
@@ -95,7 +112,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Draft\nPlanning\nRunning Claude Code\nTesting\nCompleted\nFailed",
+   "options": "Draft\nPlanning\nRunning Claude Code\nTesting\nCompleted\nCompleted With Warnings\nFailed",
    "reqd": 1
   },
   {
@@ -144,6 +161,38 @@
    "label": "AI CTO Plan"
   },
   {
+   "fieldname": "section_roadmap_execution",
+   "fieldtype": "Section Break",
+   "label": "Roadmap Execution",
+   "collapsible": 1,
+   "description": "Only set when this execution was started by the Autonomous Build Controller (15.2.2) from a roadmap build — empty for a normal freehand CEO Command."
+  },
+  {
+   "fieldname": "roadmap_build",
+   "fieldtype": "Link",
+   "label": "Roadmap Build",
+   "options": "AI Factory Roadmap Build",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cto_plan",
+   "fieldtype": "Link",
+   "label": "CTO Plan",
+   "options": "AI Factory CTO Plan",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_roadmap_execution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "build_controller",
+   "fieldtype": "Link",
+   "label": "Build Controller",
+   "options": "AI Factory Build Controller",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_execution_details",
    "fieldtype": "Section Break",
    "label": "Execution Details"
@@ -176,6 +225,20 @@
    "fieldname": "migrate_result",
    "fieldtype": "Long Text",
    "label": "Migrate Result"
+  },
+  {
+   "fieldname": "workspace_sync_result",
+   "fieldtype": "Long Text",
+   "label": "Workspace Sync Result"
+  },
+  {
+   "default": "Not Required",
+   "fieldname": "workspace_validation_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Workspace Validation Status",
+   "options": "Not Required\nPending\nPassed\nFailed\nFailed (Non-Blocking)"
   },
   {
    "fieldname": "section_result",

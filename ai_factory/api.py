@@ -12,6 +12,9 @@ DEFAULT_STEPS = [
 	{"step_name": "Test Runner", "agent_name": "Test Runner"},
 	{"step_name": "Build Runner", "agent_name": "Build Runner"},
 	{"step_name": "Migration Runner", "agent_name": "Migration Runner"},
+	{"step_name": "Workspace Synchronization", "agent_name": "Workspace Synchronization"},
+	{"step_name": "Workspace Validation", "agent_name": "Workspace Validation"},
+	{"step_name": "Knowledge Update", "agent_name": "Knowledge Update"},
 	{"step_name": "Final Result", "agent_name": "Final Result"},
 ]
 
@@ -52,13 +55,40 @@ def get_available_apps():
 	installed on this site, plus any app AI Factory has created/verified via
 	"+ Create New App" that isn't installed yet (its first Full Pipeline run
 	installs it — see ai_factory.ai_factory.runtime.run_migrate — but it's
-	selectable immediately rather than only appearing after that)."""
+	selectable immediately rather than only appearing after that).
+
+	Retired projects (v15.3.1 lifecycle — see ai_factory.ai_factory.doctype.
+	ai_factory_project_app) are excluded even if the app is still installed
+	on this site, since Retired means the CEO has explicitly taken it out of
+	rotation."""
 	apps = set(frappe.get_installed_apps())
+	retired_apps = set()
 
 	if frappe.db.exists("DocType", "AI Factory Project App"):
-		apps.update(frappe.get_all("AI Factory Project App", filters={"runtime_enabled": 1}, pluck="app_name"))
+		apps.update(
+			frappe.get_all(
+				"AI Factory Project App",
+				filters={"runtime_enabled": 1, "status": ["!=", "Retired"]},
+				pluck="app_name",
+			)
+		)
+		retired_apps.update(frappe.get_all("AI Factory Project App", filters={"status": "Retired"}, pluck="app_name"))
+
+	apps -= retired_apps
 
 	return [{"label": app.replace("_", " ").title(), "value": app} for app in sorted(apps)]
+
+
+@frappe.whitelist()
+def get_project_environment(project_app):
+	"""Return the resolved environment/site/app mapping for project_app
+	(15.3.2 Project Environment & App Mapping) — see
+	ai_factory.ai_factory.runtime.resolve_project_environment for the
+	resolution rules. Read-only: never creates or modifies an app or a
+	registry record."""
+	from ai_factory.ai_factory.runtime import resolve_project_environment
+
+	return resolve_project_environment(project_app)
 
 
 @frappe.whitelist()
@@ -71,8 +101,8 @@ def get_release_info():
 
 
 @frappe.whitelist()
-def create_ai_command(command_message, command_title=None, project_app=None, execution_mode=None):
-	"""Create a new AI Command with its 8 default execution steps, all Waiting.
+def create_ai_command(command_message, command_title=None, project_app=None, execution_mode=None, automation_mode=None):
+	"""Create a new AI Command with its 11 default execution steps, all Waiting.
 
 	command_title is optional — the AI Command Center no longer collects it
 	separately (the CEO command text is enough), so when it's not given we
@@ -88,10 +118,15 @@ def create_ai_command(command_message, command_title=None, project_app=None, exe
 	Center's "+ Create New App" flow) created via a single controlled
 	`bench new-app` call. Raises a friendly error before any AI Command row is
 	created if the app name is invalid or the app can't be created.
+
+	automation_mode (15.2.0 Roadmap Runner foundation) is stored as-is —
+	Manual/Semi-Autonomous/Autonomous — for future automatic roadmap
+	planning. It does not change execution behavior in this release: the
+	pipeline below runs exactly the same regardless of which value is set.
 	"""
 	# Lazy import to avoid a circular import — runtime.py imports from this module
 	# at the top level, so importing runtime here must happen inside the function.
-	from ai_factory.ai_factory.runtime import create_audit_log, ensure_project_app
+	from ai_factory.ai_factory.runtime import create_audit_log, ensure_project_app, get_effective_settings
 
 	app_info = ensure_project_app(project_app or "ai_assistant")
 
@@ -99,7 +134,12 @@ def create_ai_command(command_message, command_title=None, project_app=None, exe
 	command.command_title = command_title or (command_message or "").strip()[:80] or "Untitled Command"
 	command.command_message = command_message
 	command.project_app = app_info["app_name"]
-	command.execution_mode = execution_mode or frappe.db.get_single_value("AI Factory Settings", "default_execution_mode")
+	# 15.3.3: a project's override_execution_mode (AI Factory Project App) now
+	# wins over the factory-wide AI Factory Settings.default_execution_mode
+	# when the caller doesn't explicitly pass execution_mode — see
+	# ai_factory.ai_factory.runtime.get_effective_settings.
+	command.execution_mode = execution_mode or get_effective_settings(app_info["app_name"]).default_execution_mode
+	command.automation_mode = automation_mode or "Manual"
 	command.insert(ignore_permissions=True)
 
 	for step in DEFAULT_STEPS:
@@ -201,6 +241,7 @@ def get_dashboard_data(ai_command=None):
 			"allow_retry_failed_step": cint(factory_settings.get("allow_retry_failed_step")),
 			"allow_cancel_execution": cint(factory_settings.get("allow_cancel_execution")),
 			"default_execution_mode": factory_settings.get("default_execution_mode"),
+			"enforce_workspace_validation": cint(factory_settings.get("enforce_workspace_validation")),
 		},
 	}
 

@@ -32,7 +32,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Event Type",
-   "options": "Command Created\nExecution Started\nStep Started\nStep Completed\nStep Failed\nStep Retried\nExecution Cancelled\nExecution Completed\nFrontend Validated\nMVP Accepted\nRuntime Error\nSafety Blocked\nApp Verified\nApp Created\nApp Provisioning Failed\nAgent Assigned\nAgent Status Changed",
+   "options": "Command Created\nExecution Started\nStep Started\nStep Completed\nStep Failed\nStep Retried\nExecution Cancelled\nExecution Completed\nFrontend Validated\nMVP Accepted\nRuntime Error\nSafety Blocked\nApp Verified\nApp Created\nApp Provisioning Failed\nAgent Assigned\nAgent Status Changed\nRoadmap Initialized\nRoadmap Progress Refreshed\nRoadmap Build Status Changed\nRoadmap Next Build Calculated\nCTO Plan Generated\nCTO Plan Approved\nCTO Plan Rejected\nCTO Plan Blocked\nCTO Plan Superseded\nAgent Selection Warning\nBuild Controller Created\nBuild Controller Approved\nBuild Controller Rejected\nBuild Controller Started\nBuild Controller Blocked\nPrompt Generated From Roadmap\nRuntime Execution Linked\nBuild Completed\nBuild Failed\nAutonomous Continuation Stopped\nCEO Approved And Ran Build Controller\nWork Order Created\nWork Order Status Changed\nWork Order Completed\nWorkspace Impact Detected\nWorkspace Synchronization Started\nWorkspace Updated\nWorkspace Validation Started\nWorkspace Validation Passed\nWorkspace Validation Failed\nWorkspace Validation Non-Blocking\nWorkspace Reconciliation Completed\nFinal Result Recalculated\nKnowledge Capture Started\nKnowledge Capture Completed\nKnowledge Capture Warning\nKnowledge Capture Failed Non-Blocking\nWorkspace Update Required\nWorkspace Migration Completed",
    "reqd": 1
   },
   {
@@ -83,7 +83,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-09 00:00:00.000000",
+ "modified": "2026-07-10 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Runtime Audit Log",

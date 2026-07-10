@@ -1,0 +1,426 @@
+{
+ "actions": [],
+ "autoname": "field:controller_code",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "controller_name",
+  "controller_code",
+  "column_break_identity",
+  "roadmap",
+  "cto_plan",
+  "roadmap_build",
+  "section_build",
+  "build_version",
+  "build_title",
+  "column_break_build",
+  "controller_status",
+  "automation_mode",
+  "execution_scope",
+  "section_approval",
+  "approval_required",
+  "approval_status",
+  "column_break_approval",
+  "approval_reason",
+  "approved_by",
+  "approved_at",
+  "section_execution",
+  "execution_id",
+  "runtime_status",
+  "column_break_execution",
+  "started_at",
+  "completed_at",
+  "section_agents",
+  "selected_primary_agent",
+  "column_break_agents",
+  "selected_agents_summary",
+  "section_prompt",
+  "generated_prompt_summary",
+  "section_result",
+  "result_summary",
+  "failure_reason",
+  "column_break_result",
+  "audit_reference",
+  "section_workspace",
+  "workspace_impact",
+  "workspace_update_required",
+  "column_break_workspace",
+  "workspace_update_status",
+  "workspace_validation_status",
+  "section_workspace_detail",
+  "expected_workspace_items",
+  "actual_workspace_items",
+  "workspace_validation_error",
+  "section_autonomy",
+  "continue_after_success",
+  "max_auto_steps",
+  "current_step_number",
+  "column_break_autonomy",
+  "is_active"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "controller_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Controller Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "controller_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Controller Code",
+   "reqd": 1,
+   "unique": 1,
+   "description": "Lowercase snake_case, e.g. controller_15_2_2. Used as the record name."
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "roadmap",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Roadmap",
+   "options": "AI Factory Roadmap"
+  },
+  {
+   "fieldname": "cto_plan",
+   "fieldtype": "Link",
+   "label": "CTO Plan",
+   "options": "AI Factory CTO Plan"
+  },
+  {
+   "fieldname": "roadmap_build",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Roadmap Build",
+   "options": "AI Factory Roadmap Build"
+  },
+  {
+   "fieldname": "section_build",
+   "fieldtype": "Section Break",
+   "label": "Build"
+  },
+  {
+   "fieldname": "build_version",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Build Version"
+  },
+  {
+   "fieldname": "build_title",
+   "fieldtype": "Data",
+   "label": "Build Title"
+  },
+  {
+   "fieldname": "column_break_build",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "controller_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Controller Status",
+   "options": "Draft\nReady\nRunning\nWaiting Approval\nCompleted\nFailed\nPaused\nCancelled\nBlocked",
+   "reqd": 1
+  },
+  {
+   "default": "Manual",
+   "fieldname": "automation_mode",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Automation Mode",
+   "options": "Manual\nSemi-Autonomous\nAutonomous",
+   "reqd": 1
+  },
+  {
+   "default": "Full Pipeline",
+   "fieldname": "execution_scope",
+   "fieldtype": "Select",
+   "label": "Execution Scope",
+   "options": "Planning Only\nDevelopment\nReview Only\nFull Pipeline",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "default": "0",
+   "fieldname": "approval_required",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Approval Required"
+  },
+  {
+   "default": "Not Required",
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Approval Status",
+   "options": "Not Required\nPending\nApproved\nRejected",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approval_reason",
+   "fieldtype": "Small Text",
+   "label": "Approval Reason"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_at",
+   "fieldtype": "Datetime",
+   "label": "Approved At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_execution",
+   "fieldtype": "Section Break",
+   "label": "Execution"
+  },
+  {
+   "fieldname": "execution_id",
+   "fieldtype": "Data",
+   "label": "Execution ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "runtime_status",
+   "fieldtype": "Data",
+   "label": "Runtime Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_execution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_agents",
+   "fieldtype": "Section Break",
+   "label": "Agents"
+  },
+  {
+   "fieldname": "selected_primary_agent",
+   "fieldtype": "Link",
+   "label": "Selected Primary Agent",
+   "options": "AI Factory Agent"
+  },
+  {
+   "fieldname": "column_break_agents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "selected_agents_summary",
+   "fieldtype": "Text Editor",
+   "label": "Selected Agents Summary"
+  },
+  {
+   "fieldname": "section_prompt",
+   "fieldtype": "Section Break",
+   "label": "Generated Prompt",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "generated_prompt_summary",
+   "fieldtype": "Text Editor",
+   "label": "Generated Prompt Summary",
+   "description": "Truncated preview only — the full roadmap-derived plan lives on the linked AI Command's AI CTO Plan field."
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "result_summary",
+   "fieldtype": "Text Editor",
+   "label": "Result Summary"
+  },
+  {
+   "fieldname": "failure_reason",
+   "fieldtype": "Text Editor",
+   "label": "Failure Reason"
+  },
+  {
+   "fieldname": "column_break_result",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "audit_reference",
+   "fieldtype": "Data",
+   "label": "Audit Reference",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_workspace",
+   "fieldtype": "Section Break",
+   "label": "Workspace Synchronization"
+  },
+  {
+   "default": "Backend Only",
+   "description": "Copied from the driving AI Factory CTO Plan's Build Impact Type at build-controller creation time.",
+   "fieldname": "workspace_impact",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Workspace Impact",
+   "options": "Backend Only\nDocType\nReport\nPage\nDashboard\nWorkspace\nSettings\nAPI Only\nDocumentation Only"
+  },
+  {
+   "default": "0",
+   "description": "True whenever Workspace Impact is DocType/Report/Page/Dashboard/Settings — see the Builder Completion Rule (Roadmap Build 15.4.9): this build cannot be marked fully Completed until Workspace Validation Status is Validated.",
+   "fieldname": "workspace_update_required",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Workspace Update Required"
+  },
+  {
+   "fieldname": "column_break_workspace",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Not Required",
+   "fieldname": "workspace_update_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Workspace Update Status",
+   "options": "Not Required\nPending\nUpdated\nValidated\nFailed"
+  },
+  {
+   "default": "Not Required",
+   "fieldname": "workspace_validation_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Workspace Validation Status",
+   "options": "Not Required\nPending\nUpdated\nValidated\nFailed"
+  },
+  {
+   "fieldname": "section_workspace_detail",
+   "fieldtype": "Section Break",
+   "label": "Workspace Detail",
+   "collapsible": 1
+  },
+  {
+   "description": "JSON snapshot of the items detected/expected in the Workspace for this build (from the AI Command's diff-based detection and/or the CTO Plan's Workspace Update items).",
+   "fieldname": "expected_workspace_items",
+   "fieldtype": "Long Text",
+   "label": "Expected Workspace Items"
+  },
+  {
+   "description": "JSON snapshot of what Workspace Validation actually found present at validation time.",
+   "fieldname": "actual_workspace_items",
+   "fieldtype": "Long Text",
+   "label": "Actual Workspace Items"
+  },
+  {
+   "fieldname": "workspace_validation_error",
+   "fieldtype": "Long Text",
+   "label": "Workspace Validation Error"
+  },
+  {
+   "fieldname": "section_autonomy",
+   "fieldtype": "Section Break",
+   "label": "Autonomy",
+   "collapsible": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "continue_after_success",
+   "fieldtype": "Check",
+   "label": "Continue After Success"
+  },
+  {
+   "default": "1",
+   "fieldname": "max_auto_steps",
+   "fieldtype": "Int",
+   "label": "Max Auto Steps"
+  },
+  {
+   "default": "0",
+   "fieldname": "current_step_number",
+   "fieldtype": "Int",
+   "label": "Current Step Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_autonomy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Build Controller",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,244 @@
+{
+ "actions": [],
+ "autoname": "field:roadmap_code",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "roadmap_name",
+  "roadmap_code",
+  "column_break_identity",
+  "roadmap_type",
+  "status",
+  "section_description",
+  "description",
+  "official_description",
+  "section_versions",
+  "start_version",
+  "target_version",
+  "column_break_versions",
+  "current_version",
+  "section_execution",
+  "automation_mode",
+  "roadmap_owner",
+  "column_break_execution",
+  "is_active",
+  "section_progress",
+  "active_phase",
+  "active_build",
+  "total_phases",
+  "completed_phases",
+  "column_break_progress",
+  "total_builds",
+  "completed_builds",
+  "progress_percent"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "roadmap_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Roadmap Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "roadmap_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Roadmap Code",
+   "reqd": 1,
+   "unique": 1,
+   "description": "Lowercase snake_case, e.g. ai_factory_v15_master_roadmap. Used as the record name."
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "roadmap_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Roadmap Type",
+   "options": "Factory Development\nProduct Development\nCustomer Project\nMaintenance",
+   "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nActive\nPaused\nCompleted\nArchived",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_description",
+   "fieldtype": "Section Break",
+   "label": "Description",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Text Editor",
+   "label": "Description"
+  },
+  {
+   "fieldname": "official_description",
+   "fieldtype": "Text Editor",
+   "label": "Official Description"
+  },
+  {
+   "fieldname": "section_versions",
+   "fieldtype": "Section Break",
+   "label": "Versions"
+  },
+  {
+   "fieldname": "start_version",
+   "fieldtype": "Data",
+   "label": "Start Version"
+  },
+  {
+   "fieldname": "target_version",
+   "fieldtype": "Data",
+   "label": "Target Version"
+  },
+  {
+   "fieldname": "column_break_versions",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "current_version",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Current Version"
+  },
+  {
+   "fieldname": "section_execution",
+   "fieldtype": "Section Break",
+   "label": "Execution"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "automation_mode",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Automation Mode",
+   "options": "Manual\nSemi-Autonomous\nAutonomous",
+   "reqd": 1
+  },
+  {
+   "fieldname": "roadmap_owner",
+   "fieldtype": "Link",
+   "label": "Owner",
+   "options": "User"
+  },
+  {
+   "fieldname": "column_break_execution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "section_progress",
+   "fieldtype": "Section Break",
+   "label": "Progress"
+  },
+  {
+   "fieldname": "active_phase",
+   "fieldtype": "Data",
+   "label": "Active Phase",
+   "read_only": 1
+  },
+  {
+   "fieldname": "active_build",
+   "fieldtype": "Data",
+   "label": "Active Build",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "total_phases",
+   "fieldtype": "Int",
+   "label": "Total Phases",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "completed_phases",
+   "fieldtype": "Int",
+   "label": "Completed Phases",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_progress",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_builds",
+   "fieldtype": "Int",
+   "label": "Total Builds",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "completed_builds",
+   "fieldtype": "Int",
+   "label": "Completed Builds",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "progress_percent",
+   "fieldtype": "Percent",
+   "label": "Progress Percent",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Roadmap",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

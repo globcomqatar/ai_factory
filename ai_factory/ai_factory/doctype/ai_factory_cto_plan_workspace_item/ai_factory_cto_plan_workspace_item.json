@@ -1,0 +1,175 @@
+{
+ "actions": [],
+ "autoname": "format:WSITEM-{#####}",
+ "creation": "2026-07-11 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "cto_plan",
+  "workspace_name",
+  "column_break_identity",
+  "status",
+  "section_placement",
+  "item_action",
+  "target_section",
+  "display_order",
+  "column_break_placement",
+  "label",
+  "link_type",
+  "link_target",
+  "section_visibility",
+  "role_visibility",
+  "expected_ui_result",
+  "column_break_visibility",
+  "applied_at",
+  "validated_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "cto_plan",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "CTO Plan",
+   "options": "AI Factory CTO Plan",
+   "reqd": 1
+  },
+  {
+   "fieldname": "workspace_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Workspace Name",
+   "reqd": 1,
+   "description": "The AI Factory Workspace this item belongs in — usually the target project app's own primary workspace (see workspace_sync._resolve_workspace_for_app)."
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Planned",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Planned\nApplied\nValidated\nFailed"
+  },
+  {
+   "fieldname": "section_placement",
+   "fieldtype": "Section Break",
+   "label": "Placement"
+  },
+  {
+   "default": "Card Link",
+   "fieldname": "item_action",
+   "fieldtype": "Select",
+   "label": "Shortcut Or Card Required",
+   "options": "Shortcut\nCard Link\nBoth",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_section",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Target Section",
+   "description": "The existing card/section label this item should appear under (e.g. \"Command Center\", \"Runtime\") — prefer an existing card over inventing a new one; falls back to the workspace_sync catch-all card (\"New Features\") if left blank."
+  },
+  {
+   "default": "0",
+   "fieldname": "display_order",
+   "fieldtype": "Int",
+   "label": "Display Order"
+  },
+  {
+   "fieldname": "column_break_placement",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Label",
+   "reqd": 1
+  },
+  {
+   "fieldname": "link_type",
+   "fieldtype": "Select",
+   "label": "Link Type",
+   "options": "DocType\nReport\nPage\nDashboard\nURL",
+   "reqd": 1
+  },
+  {
+   "fieldname": "link_target",
+   "fieldtype": "Data",
+   "label": "Link Target",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_visibility",
+   "fieldtype": "Section Break",
+   "label": "Visibility & Result",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "role_visibility",
+   "fieldtype": "Data",
+   "label": "Required Role Visibility",
+   "description": "Advisory — Frappe Workspace Links/Shortcuts have no native per-row role restriction, so this names the Role that should be able to use this feature; Workspace Validation checks the target DocType/Report/Page has at least one Role Permission for it, and the Builder is expected to configure that via the normal Role Permission Manager if it's missing."
+  },
+  {
+   "fieldname": "expected_ui_result",
+   "fieldtype": "Small Text",
+   "label": "Expected UI Result"
+  },
+  {
+   "fieldname": "column_break_visibility",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "applied_at",
+   "fieldtype": "Datetime",
+   "label": "Applied At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "validated_at",
+   "fieldtype": "Datetime",
+   "label": "Validated At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory CTO Plan Workspace Item",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

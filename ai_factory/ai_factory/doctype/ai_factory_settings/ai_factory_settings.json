@@ -23,6 +23,9 @@
   "column_break_real_development",
   "enable_bench_build",
   "enable_bench_migrate",
+  "enable_workspace_sync",
+  "enable_knowledge_update",
+  "enforce_workspace_validation",
   "enable_bench_restart",
   "section_commands",
   "site_name",
@@ -148,6 +151,25 @@
    "fieldname": "enable_bench_migrate",
    "fieldtype": "Check",
    "label": "Enable Bench Migrate"
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_workspace_sync",
+   "fieldtype": "Check",
+   "label": "Enable Workspace Sync"
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_knowledge_update",
+   "fieldtype": "Check",
+   "label": "Enable Knowledge Update"
+  },
+  {
+   "default": "0",
+   "description": "Temporary rollout flag (15.4.7). When unchecked, a Workspace Validation failure is recorded (audit trail + step warning, shown on the Deployment Agent card) but does not fail Final Result — the build is still allowed to complete. Re-enable once the remaining Workspace Synchronization roadmap builds are stable.",
+   "fieldname": "enforce_workspace_validation",
+   "fieldtype": "Check",
+   "label": "Enforce Workspace Validation"
   },
   {
    "default": "0",

@@ -809,6 +809,18 @@
 	border: 1px solid #bbf7d0;
 }
 
+/* 15.4.7 — Completed With Warnings (Enforce Workspace Validation disabled). */
+.ai-factory-shell .af-banner-warning {
+	padding: 12px 16px;
+	margin-bottom: 16px;
+	border-radius: var(--af-radius-sm);
+	font-size: 12.5px;
+	font-weight: 600;
+	background: var(--af-warning-soft);
+	color: #92400e;
+	border: 1px solid #fde68a;
+}
+
 .ai-factory-shell .af-checklist-card.af-highlight {
 	border-color: var(--af-success);
 	box-shadow: 0 0 0 3px var(--af-success-soft), var(--af-shadow);
@@ -995,6 +1007,11 @@
 	border-color: #fecaca;
 }
 
+/* 15.4.7 — non-blocking Workspace Validation warning (see render_error_summary). */
+.ai-factory-shell .af-error-summary-card.af-error-summary-card-warning {
+	border-color: #fde68a;
+}
+
 .ai-factory-shell .af-error-row {
 	font-size: 12.5px;
 	padding: 4px 0;
@@ -1037,6 +1054,13 @@
 .ai-factory-shell .af-pipeline-step.is-failed {
 	border-color: #fecaca;
 	box-shadow: 0 0 0 3px var(--af-danger-soft);
+}
+
+/* 15.4.7 — non-blocking Workspace Validation warning (Enforce Workspace
+   Validation disabled): visible, but never styled like a blocking failure. */
+.ai-factory-shell .af-pipeline-step.is-warning {
+	border-color: #fde68a;
+	box-shadow: 0 0 0 3px var(--af-warning-soft);
 }
 
 .ai-factory-shell .af-pipeline-step.is-waiting {
@@ -1092,6 +1116,11 @@
 	color: #fff;
 }
 
+.ai-factory-shell .af-pipeline-step.is-warning .af-pipeline-step-num {
+	background: var(--af-warning);
+	color: #fff;
+}
+
 .ai-factory-shell .af-pipeline-step-icon {
 	color: var(--af-muted);
 }
@@ -1106,6 +1135,10 @@
 
 .ai-factory-shell .af-pipeline-step.is-failed .af-pipeline-step-icon {
 	color: var(--af-danger);
+}
+
+.ai-factory-shell .af-pipeline-step.is-warning .af-pipeline-step-icon {
+	color: var(--af-warning);
 }
 
 .ai-factory-shell .af-pipeline-step-title {
@@ -1144,6 +1177,10 @@
 
 .ai-factory-shell .af-progress-fill.red {
 	background: var(--af-danger);
+}
+
+.ai-factory-shell .af-progress-fill.orange {
+	background: var(--af-warning);
 }
 
 .ai-factory-shell .af-progress-fill.gray {
@@ -1251,6 +1288,139 @@
 }
 
 .ai-factory-shell .af-terminal-empty {
+	color: #64748b;
+	text-align: center;
+	padding: 24px 0;
+}
+
+/* Live Terminal (15.3.5) — independent of the .af-terminal-* rules above,
+   which style the existing "Live Execution Log" card only. */
+
+.ai-factory-shell .af-live-terminal-card {
+	background: var(--af-card);
+}
+
+.ai-factory-shell .af-live-terminal-conn {
+	font-size: 11px;
+	font-weight: 700;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+
+.ai-factory-shell .af-live-terminal-conn-live {
+	color: var(--af-success);
+}
+
+.ai-factory-shell .af-live-terminal-conn-disconnected {
+	color: var(--af-danger);
+}
+
+.ai-factory-shell .af-live-terminal-meta {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+	gap: 8px;
+	margin-bottom: 10px;
+}
+
+.ai-factory-shell .af-live-terminal-meta-item {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.ai-factory-shell .af-live-terminal-meta-label {
+	font-size: 10.5px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	color: var(--af-muted);
+}
+
+.ai-factory-shell .af-live-terminal-execution-id,
+.ai-factory-shell .af-live-terminal-controller,
+.ai-factory-shell .af-live-terminal-active-source,
+.ai-factory-shell .af-live-terminal-status {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--af-text);
+}
+
+.ai-factory-shell .af-live-terminal-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+
+.ai-factory-shell .af-live-terminal-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--af-muted);
+	margin: 0;
+	cursor: pointer;
+}
+
+.ai-factory-shell .af-live-terminal-body {
+	background: #0b1220;
+	border: 1px solid #1e293b;
+	border-radius: var(--af-radius);
+	color: #d1d5db;
+	font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+	font-size: 12px;
+	line-height: 1.6;
+	padding: 14px 16px;
+	max-height: 380px;
+	overflow-y: auto;
+	user-select: text;
+}
+
+.ai-factory-shell .af-live-terminal-card.af-live-terminal-expanded .af-live-terminal-body {
+	max-height: 720px;
+}
+
+.ai-factory-shell .af-live-terminal-line {
+	padding: 1px 0;
+	word-break: break-word;
+	white-space: pre-wrap;
+}
+
+.ai-factory-shell .af-live-terminal-line-ts {
+	color: #4ade80;
+	margin-right: 6px;
+}
+
+.ai-factory-shell .af-live-terminal-line-source {
+	color: #60a5fa;
+	margin-right: 6px;
+	font-weight: 600;
+}
+
+.ai-factory-shell .af-live-terminal-line-text {
+	color: #d1d5db;
+}
+
+/* Distinguish stdout/stderr/command/status per the task's terminal
+   behavior requirement — stdout is the default text color above. */
+.ai-factory-shell .af-live-terminal-line-stderr .af-live-terminal-line-text {
+	color: #f87171;
+}
+
+.ai-factory-shell .af-live-terminal-line-command .af-live-terminal-line-text {
+	color: #94a3b8;
+	font-style: italic;
+}
+
+.ai-factory-shell .af-live-terminal-line-status .af-live-terminal-line-text {
+	color: #fbbf24;
+	font-weight: 600;
+}
+
+.ai-factory-shell .af-live-terminal-empty {
 	color: #64748b;
 	text-align: center;
 	padding: 24px 0;

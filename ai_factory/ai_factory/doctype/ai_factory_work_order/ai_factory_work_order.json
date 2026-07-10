@@ -1,0 +1,178 @@
+{
+ "actions": [],
+ "autoname": "format:AI-WO-{#####}",
+ "creation": "2026-07-10 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "ai_command",
+  "work_order_title",
+  "column_break_identity",
+  "status",
+  "sequence",
+  "is_active",
+  "work_order_type",
+  "work_order_template",
+  "section_details",
+  "description",
+  "column_break_details",
+  "result_summary",
+  "failure_reason",
+  "section_timing",
+  "started_at",
+  "column_break_timing",
+  "completed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "ai_command",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "AI Command",
+   "options": "AI Command",
+   "reqd": 1
+  },
+  {
+   "fieldname": "work_order_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Work Order Title",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nReady\nIn Progress\nBlocked\nCompleted\nFailed\nCancelled",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "sequence",
+   "fieldtype": "Int",
+   "label": "Sequence"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "work_order_type",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Work Order Type",
+   "options": "AI Factory Work Order Type"
+  },
+  {
+   "description": "Optional — set at creation to pre-fill Work Order Title/Description/Sequence from the template's defaults. See ai_factory.ai_factory.work_order.create_work_order.",
+   "fieldname": "work_order_template",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Work Order Template",
+   "options": "AI Factory Work Order Template"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_details",
+   "fieldtype": "Section Break",
+   "label": "Details"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Long Text",
+   "label": "Description"
+  },
+  {
+   "fieldname": "column_break_details",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "result_summary",
+   "fieldtype": "Long Text",
+   "label": "Result Summary"
+  },
+  {
+   "fieldname": "failure_reason",
+   "fieldtype": "Long Text",
+   "label": "Failure Reason"
+  },
+  {
+   "fieldname": "section_timing",
+   "fieldtype": "Section Break",
+   "label": "Timing"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_timing",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [
+  {
+   "group": "Assignments",
+   "link_doctype": "AI Factory Agent Assignment",
+   "link_fieldname": "work_order"
+  }
+ ],
+ "modified": "2026-07-12 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Work Order",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

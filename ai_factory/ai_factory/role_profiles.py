@@ -91,6 +91,33 @@ ERPCLOUD_GUIDELINES = (
 	"- Keep changes production-minded and supportable."
 )
 
+# 15.4.9 — Workspace Synchronization for New Features (Requirement 2/12):
+# Definition of Done addendum for the builder agents who actually add
+# DocTypes/Reports/Pages/Dashboards/Settings — appended to (not replacing)
+# FRAPPE_GUIDELINES for exactly those profiles below, not the shared
+# constant every agent gets, since a non-coding agent (AI CTO, Knowledge
+# Engineer, Work Order Manager, ...) never adds Workspace entries itself.
+# A user-facing feature is not complete until it is reachable from the
+# Workspace — see ai_factory.ai_factory.workspace_sync and
+# ai_factory.ai_factory.runtime.run_workspace_sync/run_workspace_validate,
+# which this text describes from the Builder's own point of view.
+WORKSPACE_COMPLETION_RULES = (
+	"- A user-facing feature is NOT complete until it is reachable from the AI Factory Workspace — "
+	"navigation/workspace accessibility is part of the Definition of Done, the same as tests passing.\n"
+	"- When you create a new DocType: add an appropriate Workspace shortcut or card link for it, under "
+	"the correct existing Workspace section — prefer an existing card over inventing a new one, avoid "
+	"creating a duplicate link for something already linked, preserve the existing Workspace layout "
+	"otherwise, and apply Role Permission restrictions where the CTO Plan's Workspace Update item calls "
+	"for a specific Required Role Visibility.\n"
+	"- When you create a Report: add it to the appropriate Workspace or report section so it's "
+	"discoverable, not just runnable by direct URL.\n"
+	"- When you create a custom Page or Dashboard: add a Workspace link or shortcut to it.\n"
+	"- When you add Settings: add a Settings section link where appropriate.\n"
+	"- Do NOT touch the Workspace for backend-only, API-only, internal runtime, or documentation-only "
+	"changes unless a Workspace update is explicitly requested — see the driving AI Factory CTO Plan's "
+	"Build Impact Type and its AI Factory CTO Plan Workspace Item records for exactly what's expected."
+)
+
 # 15.1.10 default role profiles (spec section 3) — one per default agent
 # from the 15.1.0 org chart. Deliberately not exhaustive over every
 # possible agent_code a future custom agent might use; an agent_code with
@@ -164,7 +191,7 @@ DEFAULT_ROLE_PROFILES = {
 			"You avoid unsafe shell/database operations.\n"
 			"You hand off completed work to Review & Test Agent."
 		),
-		"frappe_guidelines": FRAPPE_GUIDELINES,
+		"frappe_guidelines": FRAPPE_GUIDELINES + "\n" + WORKSPACE_COMPLETION_RULES,
 		"erpnext_guidelines": ERPNEXT_GUIDELINES,
 		"erpcloud_guidelines": ERPCLOUD_GUIDELINES,
 		"blocked_tools": "- Bench Migrate\n- Bench Install App\n- Destructive shell commands",
@@ -187,7 +214,7 @@ DEFAULT_ROLE_PROFILES = {
 			"You do not change backend data models unless explicitly approved.\n"
 			"You maintain current SaaS light UI consistency."
 		),
-		"frappe_guidelines": FRAPPE_GUIDELINES,
+		"frappe_guidelines": FRAPPE_GUIDELINES + "\n" + WORKSPACE_COMPLETION_RULES,
 		"erpnext_guidelines": ERPNEXT_GUIDELINES,
 		"erpcloud_guidelines": ERPCLOUD_GUIDELINES,
 		"blocked_tools": "- Bench Migrate\n- Database schema changes",
@@ -208,7 +235,7 @@ DEFAULT_ROLE_PROFILES = {
 			"You build clear, useful, permission-aware reports and dashboards.\n"
 			"You optimize for executive visibility and operational clarity."
 		),
-		"frappe_guidelines": FRAPPE_GUIDELINES,
+		"frappe_guidelines": FRAPPE_GUIDELINES + "\n" + WORKSPACE_COMPLETION_RULES,
 		"erpnext_guidelines": ERPNEXT_GUIDELINES,
 		"erpcloud_guidelines": ERPCLOUD_GUIDELINES,
 		"blocked_tools": "- Bench Migrate\n- Unsafe direct SQL writes",
@@ -429,6 +456,47 @@ def apply_default_agent_role_profiles(force=False):
 		if result:
 			results.append(result)
 	return results
+
+
+# 15.4.9 — Workspace Synchronization for New Features (Requirement 12): the
+# 3 builder profiles that actually add Workspace-visible items were already
+# seeded with the OLD FRAPPE_GUIDELINES text (with no WORKSPACE_COMPLETION_RULES
+# appended) before this build — apply_agent_role_profile's normal
+# force=False safe-update rule would treat that now-stale text as "real
+# customization" and refuse to touch it (it no longer matches the new
+# default exactly), so the new rules would never reach an agent seeded
+# before this patch. This is deliberately narrower than force=True: it only
+# ever touches frappe_guidelines, and only when the current value is
+# EXACTLY the old, unmodified FRAPPE_GUIDELINES text — a real customization
+# to frappe_guidelines is left alone either way.
+_WORKSPACE_COMPLETION_REFRESH_AGENT_CODES = ("frappe_backend_engineer", "frontend_ui_engineer", "report_dashboard_engineer")
+
+
+def refresh_workspace_completion_guidelines():
+	"""One-time-per-install refresh (see patches/v15_4/
+	refresh_workspace_completion_guidelines.py) — appends
+	WORKSPACE_COMPLETION_RULES onto frappe_guidelines for the 3 builder
+	agents, but only for an agent whose frappe_guidelines is still exactly
+	the bare FRAPPE_GUIDELINES text (i.e. was never customized away from
+	this module's own old default). Never raises; returns the list of
+	agent_codes actually updated."""
+	updated = []
+	for agent_code in _WORKSPACE_COMPLETION_REFRESH_AGENT_CODES:
+		try:
+			agent = get_agent_by_code(agent_code, only_active=False)
+			if not agent:
+				continue
+			doc = frappe.get_doc("AI Factory Agent", agent["name"])
+			if (doc.frappe_guidelines or "").strip() == FRAPPE_GUIDELINES.strip():
+				doc.frappe_guidelines = FRAPPE_GUIDELINES + "\n" + WORKSPACE_COMPLETION_RULES
+				doc.save(ignore_permissions=True)
+				frappe.db.commit()
+				updated.append(agent_code)
+		except Exception:
+			ROLE_PROFILE_LOGGER.error(
+				"refresh_workspace_completion_guidelines failed for agent_code=%s: %s", agent_code, traceback.format_exc()[:2000]
+			)
+	return updated
 
 
 def get_role_profile_dashboard_summary():

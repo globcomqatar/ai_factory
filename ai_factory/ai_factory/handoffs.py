@@ -216,6 +216,7 @@ def create_agent_handoff(
 	expected_output=None,
 	acceptance_criteria=None,
 	priority="Medium",
+	initial_status=None,
 ):
 	"""Create (or reuse) a handoff from from_agent_code to to_agent_code.
 	Only an active to_agent can receive a handoff — a missing, Disabled,
@@ -228,7 +229,15 @@ def create_agent_handoff(
 	for the same pipeline transition (a retry, a rerun) within one
 	execution. Created directly as handoff_status="Sent" (stamping sent_at)
 	— a handoff produced by the runtime is, by definition, already on its
-	way to the receiving agent, not a draft."""
+	way to the receiving agent, not a draft.
+
+	initial_status (15.4.8) overrides that default "Sent" status — every
+	existing caller keeps its exact previous behavior by leaving it unset.
+	create_execution_finish_handoff (Deployment -> Knowledge) passes
+	"Informational": that handoff is a background/audit record of knowledge
+	capture being queued, not something anyone needs to accept/reject/
+	complete, and it must never be mistaken for a handoff that's "awaiting
+	action" and therefore holding anything (e.g. the Build Controller) open."""
 	summary = (summary or "").strip()
 	if not summary:
 		HANDOFF_LOGGER.warning("create_agent_handoff: summary is required — skipped.")
@@ -277,7 +286,7 @@ def create_agent_handoff(
 		doc.to_agent_code = to_agent_code
 		doc.to_role = _resolve_role_for_agent(execution_id, to_agent_code) or ""
 		doc.handoff_type = handoff_type
-		doc.handoff_status = "Sent"
+		doc.handoff_status = initial_status or "Sent"
 		doc.priority = priority or "Medium"
 		doc.summary = summary
 		doc.details = details
@@ -313,9 +322,17 @@ def create_execution_finish_handoff(execution_id):
 	5D). Mirrors ai_factory.ai_factory.memory.create_memory_from_execution's
 	shape: a one-argument convenience wrapper called from the runtime's
 	universal finish-line hook, fired for every outcome (success, failure,
-	cancel) since knowledge capture happens regardless of how the execution
-	ended. Never raises; returns None if execution_id doesn't resolve to a
-	real AI Command."""
+	cancel) since it's an audit record of knowledge capture, not a gate on
+	anything. Never raises; returns None if execution_id doesn't resolve to a
+	real AI Command.
+
+	15.4.8 — Pipeline Restore: created directly as handoff_status=
+	"Informational" (not the usual "Sent") — this handoff was already
+	non-blocking (nothing ever reads its status before proceeding — see
+	build_controller.py, which only watches AI Command.status/is_running),
+	but "Informational" makes that explicit instead of implying it's an
+	active handoff awaiting acceptance/completion by the Knowledge Engineer.
+	It must never be able to hold the Build Controller open."""
 	if not execution_id or not frappe.db.exists("AI Command", execution_id):
 		return None
 
@@ -336,6 +353,7 @@ def create_execution_finish_handoff(execution_id):
 		to_agent_code="knowledge_engineer",
 		handoff_type="Deployment to Knowledge",
 		summary=HANDOFF_SUMMARY_DEPLOYMENT_TO_KNOWLEDGE,
+		initial_status="Informational",
 	)
 
 

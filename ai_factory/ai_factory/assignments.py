@@ -22,7 +22,14 @@ again right before Claude actually runs, so the two never disagree.
 
 create_audit_log is imported lazily (inside each function, not at module
 load) to avoid a circular import: runtime.py imports this module at the top
-level to call assign_default_agents_for_execution."""
+level to call assign_default_agents_for_execution.
+
+15.4.2 (Work Order Assignment) adds an optional work_order param to
+create_agent_assignment so an AI Factory Work Order can carry one or more
+agent assignments by reusing this same doctype/function instead of a
+second, duplicate one — see ai_factory.ai_factory.work_order.
+assign_agent_to_work_order, the Work Order-facing entry point that resolves
+a work order's own execution_id/project_app before delegating here."""
 
 import logging
 import traceback
@@ -42,6 +49,7 @@ ASSIGNMENT_FIELDS = [
 	"name",
 	"execution_id",
 	"project_app",
+	"work_order",
 	"agent",
 	"agent_code",
 	"division",
@@ -173,13 +181,28 @@ def select_claude_code_agent_code(command_title=None, command_message=None):
 	return None
 
 
-def create_agent_assignment(execution_id, project_app, agent_code, role_in_execution):
+def create_agent_assignment(execution_id, project_app, agent_code, role_in_execution, work_order=None, initial_status="Assigned"):
 	"""Create (or reuse) the assignment of agent_code to execution_id in the
 	given role. Only active agents can be assigned — a missing, Disabled,
 	Retired, or otherwise inactive agent_code fails gracefully: logged
 	server-side, returns None, never raises. Never creates a duplicate for
-	the same (execution_id, agent_code, role_in_execution) — returns the
-	existing assignment's name instead."""
+	the same (execution_id, agent_code, role_in_execution, work_order) —
+	returns the existing assignment's name instead.
+
+	work_order (15.4.2) is optional and defaults to "" (no Work Order), same
+	as an unset Link field's stored value — so existing execution-level
+	callers that never pass it keep deduping exactly as before, while a Work
+	Order's own agent (assigned via
+	ai_factory.ai_factory.work_order.assign_agent_to_work_order) dedupes
+	per work_order instead, letting the same agent/role be assigned once per
+	Work Order even when several Work Orders share one execution_id.
+
+	initial_status (15.4.8) defaults to "Assigned" — every existing caller
+	keeps its exact previous behavior. assign_default_agents_for_execution
+	passes "Post-Processing" for the Knowledge role, so the Knowledge
+	Engineer's assignment record reads as background/non-blocking bookkeeping
+	from the moment it's created, never as an active/blocking pipeline
+	assignment — see PIPELINE_STEP_DEFAULT_AGENTS."""
 	agent = get_agent_by_code(agent_code)
 	if not agent:
 		ASSIGNMENT_LOGGER.warning(
@@ -196,6 +219,7 @@ def create_agent_assignment(execution_id, project_app, agent_code, role_in_execu
 			"execution_id": execution_id,
 			"agent_code": agent["agent_code"],
 			"role_in_execution": role_in_execution,
+			"work_order": work_order or "",
 		},
 	)
 	if existing:
@@ -207,7 +231,8 @@ def create_agent_assignment(execution_id, project_app, agent_code, role_in_execu
 		doc.project_app = project_app
 		doc.agent = agent["name"]
 		doc.role_in_execution = role_in_execution
-		doc.assignment_status = "Assigned"
+		doc.work_order = work_order
+		doc.assignment_status = initial_status or "Assigned"
 		doc.assigned_at = now_datetime()
 		doc.is_active = 1
 		doc.insert(ignore_permissions=True)
@@ -238,9 +263,11 @@ def assign_default_agents_for_execution(execution_id, project_app, command_title
 	a frontend/report specialist if the command text clearly calls for one,
 	else Frappe Backend Engineer); Review & Test Agent as both Reviewer and
 	Tester; Deployment Agent as Deployer; and Knowledge Engineer as Knowledge
-	if available. Assignment-tracking only — never raises, never blocks
-	execution start, and never required for the pipeline to actually run (see
-	module docstring)."""
+	if available — created with assignment_status="Post-Processing" (15.4.8),
+	not "Assigned", since knowledge capture runs in the background after
+	Final Result, never as an active/blocking pipeline assignment. Assignment-
+	tracking only — never raises, never blocks execution start, and never
+	required for the pipeline to actually run (see module docstring)."""
 	created = []
 	try:
 		for step_key, role in DEFAULT_EXECUTION_ROLE_MAP:
@@ -250,7 +277,8 @@ def assign_default_agents_for_execution(execution_id, project_app, command_title
 				agent_code = get_default_agent_for_pipeline_step(step_key)
 			if not agent_code:
 				continue
-			name = create_agent_assignment(execution_id, project_app, agent_code, role)
+			initial_status = "Post-Processing" if step_key == "knowledge_engineer" else "Assigned"
+			name = create_agent_assignment(execution_id, project_app, agent_code, role, initial_status=initial_status)
 			if name:
 				created.append(name)
 	except Exception:

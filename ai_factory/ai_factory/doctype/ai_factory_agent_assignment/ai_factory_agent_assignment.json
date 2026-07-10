@@ -8,6 +8,7 @@
   "section_assignment",
   "execution_id",
   "project_app",
+  "work_order",
   "column_break_assignment",
   "agent",
   "agent_code",
@@ -47,6 +48,15 @@
    "fieldname": "project_app",
    "fieldtype": "Data",
    "label": "Project App"
+  },
+  {
+   "description": "Optional — set when this assignment tracks one AI Factory Work Order's agent rather than (or in addition to) the overall execution. See ai_factory.ai_factory.work_order.assign_agent_to_work_order.",
+   "fieldname": "work_order",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Work Order",
+   "options": "AI Factory Work Order"
   },
   {
    "fieldname": "column_break_assignment",
@@ -96,7 +106,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Assignment Status",
-   "options": "Assigned\nWorking\nCompleted\nFailed\nSkipped"
+   "options": "Assigned\nWorking\nCompleted\nFailed\nSkipped\nPost-Processing"
   },
   {
    "default": "1",
@@ -168,7 +178,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-11 00:00:00.000000",
+ "modified": "2026-07-12 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Factory Agent Assignment",

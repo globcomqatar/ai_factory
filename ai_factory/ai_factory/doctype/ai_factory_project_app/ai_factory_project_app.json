@@ -7,11 +7,27 @@
  "field_order": [
   "app_name",
   "runtime_enabled",
+  "status",
   "column_break_registry",
   "created_by_ai_factory",
+  "environment",
+  "site_name",
   "last_checked_at",
+  "section_repository",
+  "repo_url",
   "section_path",
-  "app_path"
+  "app_path",
+  "section_runtime_overrides",
+  "override_execution_mode",
+  "override_enable_real_development",
+  "override_enable_bench_build",
+  "override_enable_bench_migrate",
+  "column_break_runtime_overrides",
+  "override_enable_test_execution",
+  "override_command_timeout_seconds",
+  "override_test_command",
+  "override_build_command",
+  "override_migrate_command"
  ],
  "fields": [
   {
@@ -31,6 +47,16 @@
    "label": "Runtime Enabled"
   },
   {
+   "default": "Active",
+   "description": "Lifecycle stage. Allowed transitions: Planning -> Active or Retired; Active -> Paused or Retired; Paused -> Active or Retired; Retired is final.",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Planning\nActive\nPaused\nRetired"
+  },
+  {
    "fieldname": "column_break_registry",
    "fieldtype": "Column Break"
   },
@@ -42,9 +68,34 @@
    "label": "Created By AI Factory"
   },
   {
+   "default": "Development",
+   "fieldname": "environment",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Environment",
+   "options": "Development\nStaging\nProduction"
+  },
+  {
+   "description": "15.3.2 — optional per-project override of AI Factory Settings.site_name. Leave blank to resolve against the factory-wide default site.",
+   "fieldname": "site_name",
+   "fieldtype": "Data",
+   "label": "Site Name"
+  },
+  {
    "fieldname": "last_checked_at",
    "fieldtype": "Datetime",
    "label": "Last Checked At"
+  },
+  {
+   "fieldname": "section_repository",
+   "fieldtype": "Section Break",
+   "label": "Repository"
+  },
+  {
+   "fieldname": "repo_url",
+   "fieldtype": "Data",
+   "label": "Repository URL",
+   "options": "URL"
   },
   {
    "fieldname": "section_path",
@@ -55,11 +106,80 @@
    "fieldname": "app_path",
    "fieldtype": "Data",
    "label": "App Path"
+  },
+  {
+   "description": "15.3.3 — optional per-project overrides of AI Factory Settings' execution/safety defaults. Leave every field below blank/unset to keep using the factory-wide default; see ai_factory.ai_factory.runtime.get_effective_settings() for the exact resolution order.",
+   "fieldname": "section_runtime_overrides",
+   "fieldtype": "Section Break",
+   "label": "Runtime Overrides"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.default_execution_mode.",
+   "fieldname": "override_execution_mode",
+   "fieldtype": "Select",
+   "label": "Override Execution Mode",
+   "options": "\nPlanning Only\nDevelopment\nReview Only\nFull Pipeline"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.enable_real_development.",
+   "fieldname": "override_enable_real_development",
+   "fieldtype": "Select",
+   "label": "Override Enable Real Development",
+   "options": "\nEnabled\nDisabled"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.enable_bench_build.",
+   "fieldname": "override_enable_bench_build",
+   "fieldtype": "Select",
+   "label": "Override Enable Bench Build",
+   "options": "\nEnabled\nDisabled"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.enable_bench_migrate.",
+   "fieldname": "override_enable_bench_migrate",
+   "fieldtype": "Select",
+   "label": "Override Enable Bench Migrate",
+   "options": "\nEnabled\nDisabled"
+  },
+  {
+   "fieldname": "column_break_runtime_overrides",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.enable_test_execution.",
+   "fieldname": "override_enable_test_execution",
+   "fieldtype": "Select",
+   "label": "Override Enable Test Execution",
+   "options": "\nEnabled\nDisabled"
+  },
+  {
+   "description": "0 = use AI Factory Settings.command_timeout_seconds.",
+   "fieldname": "override_command_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Override Command Timeout (seconds)"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.test_command.",
+   "fieldname": "override_test_command",
+   "fieldtype": "Data",
+   "label": "Override Test Command"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.build_command.",
+   "fieldname": "override_build_command",
+   "fieldtype": "Data",
+   "label": "Override Build Command"
+  },
+  {
+   "description": "Blank = use AI Factory Settings.migrate_command.",
+   "fieldname": "override_migrate_command",
+   "fieldtype": "Data",
+   "label": "Override Migrate Command"
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-08 00:00:00.000000",
+ "modified": "2026-07-10 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Factory Project App",

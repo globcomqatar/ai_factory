@@ -1,0 +1,283 @@
+{
+ "actions": [],
+ "autoname": "field:build_code",
+ "creation": "2026-07-09 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_identity",
+  "roadmap",
+  "phase",
+  "build_version",
+  "build_code",
+  "column_break_identity",
+  "build_title",
+  "status",
+  "sequence",
+  "is_active",
+  "section_details",
+  "objective",
+  "description",
+  "business_value",
+  "section_policy",
+  "approval_policy",
+  "automation_mode",
+  "column_break_policy",
+  "default_division",
+  "primary_agent",
+  "supporting_agents",
+  "estimated_complexity",
+  "section_dependencies",
+  "dependency_versions",
+  "column_break_dependencies",
+  "last_execution_id",
+  "section_criteria",
+  "acceptance_criteria",
+  "validation_checklist",
+  "risk_notes",
+  "section_timing",
+  "started_at",
+  "column_break_timing",
+  "completed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_identity",
+   "fieldtype": "Section Break",
+   "label": "Identity"
+  },
+  {
+   "fieldname": "roadmap",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Roadmap",
+   "options": "AI Factory Roadmap",
+   "reqd": 1
+  },
+  {
+   "fieldname": "phase",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Phase",
+   "options": "AI Factory Roadmap Phase"
+  },
+  {
+   "fieldname": "build_version",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Build Version",
+   "reqd": 1
+  },
+  {
+   "fieldname": "build_code",
+   "fieldtype": "Data",
+   "label": "Build Code",
+   "reqd": 1,
+   "unique": 1,
+   "description": "Lowercase snake_case, e.g. build_15_2_0. Used as the record name."
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "build_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Build Title",
+   "reqd": 1
+  },
+  {
+   "default": "Pending",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Pending\nReady\nRunning\nCompleted\nFailed\nBlocked\nSkipped",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "sequence",
+   "fieldtype": "Int",
+   "label": "Sequence"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "section_details",
+   "fieldtype": "Section Break",
+   "label": "Details",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "objective",
+   "fieldtype": "Text Editor",
+   "label": "Objective"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Text Editor",
+   "label": "Description"
+  },
+  {
+   "fieldname": "business_value",
+   "fieldtype": "Text Editor",
+   "label": "Business Value"
+  },
+  {
+   "fieldname": "section_policy",
+   "fieldtype": "Section Break",
+   "label": "Policy & Ownership"
+  },
+  {
+   "default": "CEO Approval Required",
+   "fieldname": "approval_policy",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Approval Policy",
+   "options": "Auto\nCEO Approval Required\nSystem Manager Approval Required",
+   "reqd": 1
+  },
+  {
+   "default": "Manual",
+   "fieldname": "automation_mode",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Automation Mode",
+   "options": "Manual\nSemi-Autonomous\nAutonomous",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_policy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "default_division",
+   "fieldtype": "Select",
+   "label": "Default Division",
+   "options": "Executive Office\nArchitecture Division\nEngineering Division\nQA Division\nOperations Division\nKnowledge Division\nPMO Division"
+  },
+  {
+   "fieldname": "primary_agent",
+   "fieldtype": "Link",
+   "label": "Primary Agent",
+   "options": "AI Factory Agent"
+  },
+  {
+   "fieldname": "supporting_agents",
+   "fieldtype": "Small Text",
+   "label": "Supporting Agents"
+  },
+  {
+   "fieldname": "estimated_complexity",
+   "fieldtype": "Select",
+   "label": "Estimated Complexity",
+   "options": "Low\nMedium\nHigh\nCritical"
+  },
+  {
+   "fieldname": "section_dependencies",
+   "fieldtype": "Section Break",
+   "label": "Dependencies & Execution"
+  },
+  {
+   "fieldname": "dependency_versions",
+   "fieldtype": "Small Text",
+   "label": "Dependency Versions",
+   "description": "Comma-separated build_version values that must be Completed before this build can run."
+  },
+  {
+   "fieldname": "column_break_dependencies",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_execution_id",
+   "fieldtype": "Data",
+   "label": "Last Execution ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_criteria",
+   "fieldtype": "Section Break",
+   "label": "Criteria & Risk",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "acceptance_criteria",
+   "fieldtype": "Text Editor",
+   "label": "Acceptance Criteria"
+  },
+  {
+   "fieldname": "validation_checklist",
+   "fieldtype": "Text Editor",
+   "label": "Validation Checklist"
+  },
+  {
+   "fieldname": "risk_notes",
+   "fieldtype": "Text Editor",
+   "label": "Risk Notes"
+  },
+  {
+   "fieldname": "section_timing",
+   "fieldtype": "Section Break",
+   "label": "Timing"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_timing",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-07-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AI Factory",
+ "name": "AI Factory Roadmap Build",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

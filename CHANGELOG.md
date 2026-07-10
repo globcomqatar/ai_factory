@@ -1,5 +1,895 @@
 # AI Factory Changelog
 
+## 15.4.5 — Work Order Audit Integration
+
+Roadmap build 15.4.5 (Phase 2.4). Work Order lifecycle changes (15.4.0–
+15.4.4) had no timeline record — the `work_order.py` module docstring had
+explicitly deferred this. This build records every Work Order lifecycle
+event into the existing `AI Runtime Audit Log`, reusing `create_audit_log`
+exactly as-is rather than introducing a second, parallel logging mechanism.
+
+### Added
+- **`AI Runtime Audit Log`** — three new `event_type` Select options:
+  `Work Order Created`, `Work Order Status Changed`, `Work Order
+  Completed`. Appended to the end of the existing options list — no
+  existing value removed or reordered.
+- **`ai_factory.ai_factory.work_order._log_work_order_audit`** — a thin,
+  best-effort wrapper around `ai_factory.ai_factory.runtime.
+  create_audit_log` (same lazy-import, dedup-window, and never-raise
+  convention already used by `assignments._log_assignment_timeline` and
+  `roadmap._audit`), keyed off the Work Order's own `ai_command`.
+- **`create_work_order`** — now fires `Work Order Created` right after
+  insert.
+- **`_set_work_order_status`** (the shared helper every
+  `mark_work_order_*` function funnels through) — now fires `Work Order
+  Completed` when the new status is `Completed`, or `Work Order Status
+  Changed` for every other transition (Ready/In Progress/Blocked/Failed/
+  Cancelled), with the previous and new status in the event message.
+
+### Validation
+- Creating a Work Order produces exactly one `Work Order Created` audit
+  entry; moving it through Ready → In Progress → Completed produces two
+  `Work Order Status Changed` entries and one `Work Order Completed`
+  entry.
+- `create_audit_log`'s existing dedup window still applies unmodified —
+  no change to that function's own logic.
+- A Work Order's `save()` still succeeds even if audit logging itself
+  hits a problem, since `create_audit_log` already swallows and logs its
+  own exceptions rather than raising.
+
+## 15.4.4 — Work Order Dashboard
+
+Roadmap build 15.4.4 (Phase 2.4). Work Orders (15.4.0–15.4.3) had no
+visibility on the AI Factory Dashboard — checking a Work Order's status
+meant opening its List/Form directly. This build surfaces the current
+execution's own Work Orders on the existing Dashboard with a new card,
+following the established af-card convention rather than redesigning the
+Dashboard.
+
+### Added
+- **`ai_factory.ai_factory.runtime.refresh_dashboard`** — now attaches
+  `work_order_summary` (status-count rollup, see
+  `ai_factory.ai_factory.work_order.get_work_order_summary`) and
+  `work_orders` (the ordered list, see `get_work_orders_for_command`) for
+  the dashboard's `target_command`, same "scoped to the viewed execution"
+  convention already used for `agent_assignments`. Wrapped defensively, same
+  as the Roadmap/Build Controller/Project Health additions — a lookup
+  failure here can never break the rest of the dashboard payload.
+- **AI Factory Dashboard page** — new "Work Order Progress" card (between
+  Agent Assignments and Agent Memory), reusing existing markup/CSS only: the
+  same `af-progress-summary-grid`/`af-progress-stat-value`/`af-progress-track`
+  primitives as the sidebar Progress Summary card for a Total/Completed/In
+  Progress/Blocked/Failed stat row plus a completion percentage bar, and the
+  same plain `af-table` shape as Agent Assignments for the per-Work-Order
+  list (title, type, status badge, started/completed timestamps). No new
+  CSS, no existing card removed or restructured.
+
+### Validation
+- With zero Work Orders on the viewed execution, the card renders its
+  `af-empty-state` message instead of an empty table or a broken stat grid.
+- With one or more Work Orders, the stat row and completion percentage match
+  `get_work_order_summary`'s counts, and every row in the table matches
+  `get_work_orders_for_command`'s list, in the same sequence order.
+- Every other Dashboard card, and the 6-second polling loop, are unchanged —
+  this only adds one more render call alongside the existing ones in
+  `render()`.
+
+## 15.4.3 — Work Order Status Lifecycle
+
+Roadmap build 15.4.3 (Phase 2.4). A Work Order's `status` (15.4.0) was a
+plain Select — any value could be written over any other, so nothing
+stopped a Work Order from jumping straight from `Draft` to `Completed`, or
+being edited back out of a terminal status. This build gives it an
+explicit, validated lifecycle, mirroring how `AI Factory Project App`'s
+`PROJECT_STATUS_TRANSITIONS` (15.3.1) already does this for project
+lifecycle status.
+
+### Added
+- **`AI Factory Work Order`** —
+  `AIFactoryWorkOrder.validate_status_transition`, called from `validate()`
+  right after the existing required-field checks. Enforces
+  `WORK_ORDER_STATUS_TRANSITIONS`: `Draft` → `Ready`/`Cancelled`; `Ready` →
+  `Draft`/`In Progress`/`Cancelled`; `In Progress` →
+  `Blocked`/`Completed`/`Failed`/`Cancelled`; `Blocked` →
+  `In Progress`/`Failed`/`Cancelled`. `Completed`/`Failed`/`Cancelled`
+  (`TERMINAL_STATUSES`) accept no further change at all. A brand-new Work
+  Order must start as `Draft` (its own field default, and the only value
+  `create_work_order` ever sets) — any other starting status is rejected.
+  Re-saving without changing `status` is always a no-op, never a
+  validation error.
+- **`ai_factory.ai_factory.work_order`** — three new whitelisted helpers
+  completing the mark_work_order_* set for every non-terminal status:
+  `mark_work_order_ready`, `mark_work_order_blocked`, and
+  `mark_work_order_cancelled`, matching the existing
+  `mark_work_order_running`/`mark_work_order_completed`/
+  `mark_work_order_failed` convention (System Manager only, set status,
+  save).
+
+### Validation
+- Every documented transition in `WORK_ORDER_STATUS_TRANSITIONS` succeeds;
+  every non-adjacent jump (e.g. `Draft` → `Completed`, `Ready` → `Blocked`)
+  raises a friendly `frappe.throw` naming the current status and the
+  allowed next one(s) (acceptance criteria).
+- Once a Work Order reaches `Completed`, `Failed`, or `Cancelled`, no
+  further status change is accepted from any of the mark_work_order_*
+  helpers or a direct Desk edit — no orphaned Work Order is left sitting
+  in a non-terminal status by a caller that thinks it reached a terminal
+  one (validation checklist).
+- No schema change and no existing data is remapped — `status`'s Select
+  options are unchanged from 15.4.0, so this needs no patch and does not
+  affect any existing Work Order record until its status is next edited.
+
+## 15.4.2 — Work Order Assignment
+
+Roadmap build 15.4.2 (Phase 2.4). A Work Order (15.4.0/15.4.1) had no way
+to record which agent was actually working it — only its parent AI Command
+carried assignments, via `AI Factory Agent Assignment` (Phase 2.1). This
+build lets a Work Order carry its own agent assignment(s) by reusing that
+same doctype rather than adding a second, duplicate one.
+
+### Added
+- **`AI Factory Agent Assignment`** — new optional `work_order` field
+  (Link to `AI Factory Work Order`), shown in the list view and available
+  as a standard filter. `AIFactoryAgentAssignment.validate_work_order_matches_execution`
+  auto-fills `execution_id` from the Work Order's own `ai_command` when
+  left blank, and throws if a caller-supplied `execution_id` conflicts with
+  it — the same kind of safety net `validate_agent_is_active` already is
+  for direct desk edits.
+- **`ai_factory.ai_factory.assignments.create_agent_assignment`** — new
+  optional `work_order` param (default `None`/unset, so every existing
+  execution-level caller is unaffected). The dedupe key is now
+  `(execution_id, agent_code, role_in_execution, work_order)`, so the same
+  agent/role can be assigned once per Work Order even when several Work
+  Orders share one execution.
+- **`ai_factory.ai_factory.work_order`** — new `assign_agent_to_work_order`
+  (System Manager only; resolves the Work Order's own `ai_command`/
+  `project_app` and delegates to `create_agent_assignment`) and
+  `get_work_order_agent_assignments` (read-only) helpers.
+- **`AI Factory Work Order`** — new Connections-tab link to
+  `AI Factory Agent Assignment` (via `work_order`), so an assignment's
+  status is visible directly from the Work Order form without a separate
+  dashboard page (that's 15.4.4).
+
+### Validation
+- `bench migrate` picks up the new `work_order` field on
+  `AI Factory Agent Assignment` and the new Connections link on
+  `AI Factory Work Order`, with no changes to any existing assignment or
+  Work Order record.
+- Calling `assign_agent_to_work_order` twice with the same Work Order,
+  `agent_code`, and `role_in_execution` returns the same assignment name
+  both times — no duplicate record is created (validation checklist).
+- Opening a Work Order's Connections tab shows its linked Agent
+  Assignment(s), including `assignment_status`, satisfying "Assignment
+  status visible from the Work Order" (validation checklist).
+- Existing execution-level assignment flows
+  (`assign_default_agents_for_execution`, `create_agent_assignment` without
+  `work_order`) are unchanged — every current caller keeps deduping exactly
+  as before.
+
+## 15.4.1 — Work Order Types & Templates
+
+Roadmap build 15.4.1 (Phase 2.4). Every Work Order (15.4.0) was freeform —
+no way to classify one as a Feature vs. a Bug Fix vs. a Deployment, and no
+way to reuse a common title/description shape across similar work instead
+of typing it out every time. This build adds that classification and
+reusable-defaults layer, mirroring how AI Factory Prompt Template already
+works for agent prompts: foundation only, nothing in the existing runtime
+pipeline changes.
+
+### Added
+- **`AI Factory Work Order Type`** — new lookup DocType: `type_name`,
+  `type_code` (lowercase snake_case, autoname), `description`, `is_active`.
+  Same permission shape as `AI Factory Work Order` (System Manager full
+  access, `All` read/print/report).
+- **`AI Factory Work Order Template`** — new DocType: `template_name`,
+  `template_code` (autoname), `work_order_type` (Link, required), a
+  Defaults section (`default_work_order_title` — required, so a template
+  can never leave a new Work Order's required title blank —
+  `default_description`, `default_sequence`), and a Status section
+  (`is_default`, `is_active`, `template_version`).
+  `AIFactoryWorkOrderTemplate.validate` enforces the same
+  template_code/single-default rules `AI Factory Prompt Template` already
+  does, scoped to one default+active template per `work_order_type`
+  instead of per template_type/target_agent.
+- **`AI Factory Work Order`** — two new fields: `work_order_type` (Link,
+  optional) and `work_order_template` (Link, optional).
+  `AIFactoryWorkOrder.apply_work_order_template` (runs first in
+  `validate`, i.e. on every save) fills `work_order_type`/
+  `work_order_title`/`description`/`sequence` from the referenced
+  template — but only into a field that is still blank, so a caller's own
+  values always win and re-saving (or re-applying) the same template is a
+  no-op the second time.
+- **`ai_factory.ai_factory.work_order`** — `create_work_order` now accepts
+  optional `work_order_type`/`work_order_template` params and only
+  requires `work_order_title` when no template is given; new
+  `get_work_order_types`/`get_work_order_templates` read-only helpers;
+  new `seed_default_work_order_types`/`seed_default_work_order_templates`
+  (idempotent, same convention as
+  `ai_factory.ai_factory.prompts.seed_default_prompt_templates`) seed six
+  default types — Feature, Bug Fix, Review, Deployment, Documentation,
+  Refactor — and one default template per type.
+- Two new patches (`ai_factory.patches.v15_4`) run the two seed functions
+  above after doctype sync.
+
+### Validation
+- `bench migrate` picks up the two new DocTypes and the two new fields on
+  `AI Factory Work Order`, then seeds the six default types and their
+  matching default templates with no changes to any existing record.
+- Creating a Work Order with only `ai_command` + `work_order_template` set
+  (no `work_order_title`) succeeds and inherits the template's
+  `default_work_order_title`/`default_description`/`default_sequence`/
+  `work_order_type`; passing an explicit `work_order_title` alongside a
+  template keeps the caller's title instead of the template's default.
+  Re-saving that Work Order (or re-running `apply_work_order_template`)
+  leaves every field unchanged — idempotent, per the build's validation
+  checklist.
+
+## 15.4.0 — Work Order Foundation
+
+Roadmap build 15.4.0 (Phase 2.4). Every CEO Command has so far tracked
+progress as one monolithic execution — there was no way to see, retry, or
+report on an individual unit of work inside a larger command. This build
+adds the storage/tracking foundation for breaking a command down into
+discrete Work Orders, following the same "foundation first, wiring later"
+pattern the Roadmap Runner (15.2.0) and AI CTO Planning Engine (15.2.1)
+already established: nothing here is invoked by the existing runtime
+pipeline, and no existing AI Command behavior changes.
+
+### Added
+- **`AI Factory Work Order`** — new DocType: `ai_command` (Link, required)
+  ties every Work Order to the execution it belongs to; `work_order_title`,
+  `status` (Draft/Ready/In Progress/Blocked/Completed/Failed/Cancelled,
+  default Draft), `sequence`, and `is_active`; a Details section
+  (`description`, `result_summary`, `failure_reason`); and a Timing section
+  (`started_at`, `completed_at`). Same permission shape as every other AI
+  Factory doctype (System Manager full access, `All` read/print/report).
+- **`AIFactoryWorkOrder.validate`** (`ai_factory_work_order.py`) — data-model
+  guardrails only: requires `ai_command`, `work_order_title`, and `status`;
+  stamps `started_at`/`completed_at` when status enters `In Progress` or a
+  terminal state. Deliberately does not validate status *transitions* — that
+  is roadmap build 15.4.3 (Work Order Status Lifecycle), not this one.
+- **`ai_factory.ai_factory.work_order`** — `create_work_order`,
+  `get_work_orders_for_command`, `get_work_order_summary`,
+  `mark_work_order_running`, `mark_work_order_completed`,
+  `mark_work_order_failed`. All write helpers are System Manager only and go
+  through `run_with_deadlock_retry`, same convention as `roadmap.py`. Agent
+  assignment (15.4.2), validated status transitions (15.4.3), dashboard
+  surfacing (15.4.4), and AI Runtime Audit Log integration (15.4.5) are all
+  explicitly out of scope here and deferred to those later builds.
+
+### Validation
+- `bench migrate` picks up the new DocType with no changes to any existing
+  doctype, hook, or the runtime execution pipeline.
+- A Work Order is creatable (via `create_work_order` or the desk UI) for any
+  existing AI Command without altering that command's own fields or status.
+
+## 15.3.3 — Project Settings & Runtime Configuration
+
+Roadmap build 15.3.3 (Phase 2.3). Every project shared one global `AI
+Factory Settings` for execution/safety defaults — real development,
+build/migrate toggles, test execution, execution mode, command timeout,
+and the test/build/migrate command strings — with no way for one project
+(e.g. a customer project) to run under different defaults than another
+(e.g. internal factory self-development). 15.3.2 had already added one such
+override (`site_name`), but that field was only ever read by the read-only
+`resolve_project_environment` helper — never by the pipeline stages that
+actually run commands. This build generalizes that pattern into a proper
+override layer and wires it into every stage that actually executes a
+command.
+
+### Added
+- **`AI Factory Project App`** — nine new fields under a new "Runtime
+  Overrides" section, each blank/zero by default (falls back to the
+  matching `AI Factory Settings` field): `override_execution_mode`
+  (Select, same options as `default_execution_mode`), tri-state Selects
+  (`""`/`Enabled`/`Disabled`) `override_enable_real_development`,
+  `override_enable_bench_build`, `override_enable_bench_migrate`,
+  `override_enable_test_execution`, `override_command_timeout_seconds`
+  (Int, `0` = no override), and Data fields `override_test_command`,
+  `override_build_command`, `override_migrate_command`.
+- **`AIFactoryProjectApp.validate_runtime_overrides`**
+  (`ai_factory_project_app.py`) — rejects a negative
+  `override_command_timeout_seconds` at save time (would otherwise reach
+  `subprocess.run(timeout=...)` as-is and fail every command for that
+  project instantly).
+- **`ai_factory.ai_factory.runtime.get_effective_settings(project_app, settings=None)`**
+  — resolves `AI Factory Settings` for one project: a `frappe._dict`
+  snapshot of the global settings with any of the above override fields
+  (plus `site_name`) layered on top wherever they're explicitly set.
+  Override resolution order: a project's override field wins whenever
+  it's explicitly set (non-blank Data, non-zero Int, or
+  `Enabled`/`Disabled`); an unset/blank override always falls back to the
+  matching `AI Factory Settings` field — identical to today's behavior
+  whenever `project_app` is falsy, has no registry row, or sets no
+  overrides. Never mutates or returns the live `AI Factory Settings`
+  singleton, so resolving one project's overrides can never leak into
+  another project's or execution's read of the global document.
+
+### Changed
+- **`run_preflight_check`**, **`run_controlled_development`**,
+  **`_run_pipeline_from_stage_body`**, **`run_tests`**, **`run_build`**,
+  **`run_migrate`**, and **`start_development_execution`** now resolve
+  `get_effective_settings(command.project_app)` instead of the raw global
+  `get_settings()`, so a project's overrides actually take effect for the
+  safety gate (`enable_real_development`), the test/build/migrate
+  skip-or-run decision, the command strings executed, the timeout applied,
+  and (in `run_migrate`) `site_name` — closing the gap where 15.3.2's
+  `site_name` override was set on the doctype but never consulted by a
+  real `migrate`/`install-app` run.
+
+### Validation
+- A project with no overrides set (or no registry row at all) resolves
+  identical settings to `get_settings()` — no regression to existing
+  global-settings behavior.
+- Setting `override_enable_real_development = "Disabled"` on a project
+  blocks that project's real-development gate even when the global
+  `enable_real_development` is enabled, and vice versa for `"Enabled"`.
+- Setting `override_test_command` / `override_build_command` /
+  `override_migrate_command` on a project changes only that project's
+  Test/Build/Migration Runner command; other projects keep running the
+  global command.
+- Setting `override_command_timeout_seconds` changes only that project's
+  subprocess timeout; a negative value is rejected at save time instead of
+  silently reaching `subprocess.run`.
+- Setting `AI Factory Project App.site_name` (15.3.2) now actually changes
+  which site `run_migrate`/`_ensure_app_installed_on_site` targets, not
+  just what `resolve_project_environment` reports.
+
+### Version
+- Bumped to 15.3.3 (`ai_factory/__init__.py`).
+
+## 15.3.2 — Project Environment & App Mapping
+
+Roadmap build 15.3.2 (Phase 2.3). The registry could describe a project's
+own app, environment, and status, but had no way to say "this project is
+actually a pair of apps" or "resolve me a concrete site for this project"
+— callers had to guess or re-derive that from `AI Factory Settings` by
+hand. This build adds a link table from a Project App to any number of
+additional bench apps it depends on, plus a read-only resolution helper
+that turns a `project_app` name into a concrete environment/site/app-list.
+
+### Added
+- **`AI Factory Project App.site_name`** — optional per-project override of
+  `AI Factory Settings.site_name`; blank means "resolve against the
+  factory-wide default site."
+- **`AI Factory Project App Link`** (new doctype) — one row per additional
+  bench app a project maps to (`project_app` Link + `app_name` Data +
+  `role` Select `Frontend`/`Backend`/`Dependency`/`Shared`/`Other` +
+  `notes`). Standalone doctype (not an embedded child table) so it can be
+  listed/filtered independently; validates: `project_app` and `app_name`
+  are required, `app_name` can't equal `project_app` itself or a reserved
+  app (`frappe`/`erpnext`), and a given `(project_app, app_name)` pair
+  can't be linked twice.
+- **`ai_factory.ai_factory.runtime.get_linked_project_apps(project_app)`**
+  — returns every `AI Factory Project App Link` row for a project as
+  `{"app_name", "role"}` dicts; returns `[]` (never throws) if the doctype
+  isn't installed or there are no links.
+- **`ai_factory.ai_factory.runtime.resolve_project_environment(project_app)`**
+  — read-only resolution helper. Returns `project_app`, `environment`,
+  `status`, `site_name`, `app_path`, `bench_path`, `apps_path`, `apps`
+  (the project's own app plus every linked app, de-duplicated, primary
+  first), and `linked_apps` (the raw link rows). Falls back to sensible
+  defaults (`Development`/`Active`/factory-wide site/computed path) when
+  the project has no registry record yet. Never creates an app, runs a
+  bench command, or writes to the registry.
+- **`ai_factory.api.get_project_environment(project_app)`** (whitelisted)
+  — thin wrapper exposing `resolve_project_environment` to the client.
+
+### Validation
+- `resolve_project_environment` returns a concrete `site_name` and `apps`
+  list for a project with no linked apps (falls back to `[project_app]`
+  and the factory-wide default site) and for one with multiple
+  `AI Factory Project App Link` rows (primary app first, then each linked
+  app, de-duplicated).
+- Linking the same `(project_app, app_name)` pair twice, self-linking, or
+  linking a reserved app name (`frappe`/`erpnext`) all throw at
+  validation.
+- `ensure_project_app` is unchanged — `resolve_project_environment` /
+  `get_linked_project_apps` never call it or write to `AI Factory Project
+  App` / `AI Factory Project App Link`.
+
+### Version
+- Bumped to 15.3.2 (`ai_factory/__init__.py`).
+
+## 15.3.1 — Project Lifecycle & Status
+
+Roadmap build 15.3.1 (Phase 2.3). 15.3.0 gave every `AI Factory Project
+App` a `status` field, but it was still a plain `Active`/`Inactive` toggle
+with no rules about how a project moves between states. This build turns
+`status` into an explicit lifecycle — `Planning`/`Active`/`Paused`/
+`Retired` — with enforced transitions, and makes `Retired` mean something
+operationally: retired projects disappear from the Command Center's
+Project App selector.
+
+### Added
+- **`AI Factory Project App.status`** — Select options changed from
+  `Active`/`Inactive` to `Planning`/`Active`/`Paused`/`Retired` (default
+  still `Active`).
+- **`AIFactoryProjectApp.validate_status_transition`**
+  (`ai_factory_project_app.py`) — enforces `PROJECT_STATUS_TRANSITIONS`:
+  `Planning` -> `Active`/`Retired`; `Active` -> `Paused`/`Retired`;
+  `Paused` -> `Active`/`Retired`; `Retired` is terminal. Re-saving without
+  changing status is always allowed; new records skip the check (there is
+  no previous status to validate against).
+- **`ai_factory.patches.v15_3.migrate_project_lifecycle_status`**
+  (post-model-sync patch) — remaps any existing `status = "Inactive"` row
+  to `Paused` (the closest lifecycle equivalent — "temporarily excluded,"
+  not "decommissioned"). Idempotent.
+
+### Changed
+- **`ai_factory.api.get_available_apps`** — now excludes `Retired`
+  projects from the Command Center's Project App selector, even if the
+  app is still installed on the site.
+
+### Validation
+- Status transitions are rejected with a clear message when illegal (e.g.
+  `Retired` -> `Active` throws); legal transitions and no-op re-saves
+  succeed.
+- Existing rows with `status = "Inactive"` become `Paused` after
+  migration; the patch is a no-op on a second run.
+- `Retired` projects no longer appear in `get_available_apps`, even when
+  `runtime_enabled = 1` and the app is installed.
+
+### Version
+- Bumped to 15.3.1 (`ai_factory/__init__.py`).
+
+## 15.3.0 — Project Registry Foundation
+
+Roadmap build 15.3.0 (Phase 2.3). Every AI Command has always carried its
+target app as a free-text `project_app` string; `ensure_project_app`
+already upserted an `AI Factory Project App` row per app as a side effect,
+but that row only recorded runtime bookkeeping (path, whether AI Factory
+created it, last-checked time) — no repo, environment, or lifecycle
+status. This build turns that existing row into the actual first-class
+project registry the roadmap calls for, and backfills it for any
+`project_app` value that predates the row ever being created.
+
+### Added
+- **`AI Factory Project App`** (doctype) — three new fields: `status`
+  (Select `Active`/`Inactive`, default `Active`), `environment` (Select
+  `Development`/`Staging`/`Production`, default `Development`), and
+  `repo_url` (Data/URL) under a new "Repository" section. Existing
+  `app_name`/`app_path`/`runtime_enabled`/`created_by_ai_factory`/
+  `last_checked_at` fields are unchanged.
+- **`ai_factory.patches.v15_3.backfill_project_registry`** (post-model-sync
+  patch) — creates a registry record for every distinct `AI Command.
+  project_app` value that doesn't already have one (e.g. commands created
+  before the registry existed). Only ever inserts new `AI Factory Project
+  App` rows; never reads or writes `AI Command` itself.
+
+### Validation
+- `AI Factory Project App` gains the three new fields with the defaults
+  above; existing rows keep their current `app_name`/`app_path`/
+  `runtime_enabled`/`created_by_ai_factory`/`last_checked_at` values
+  untouched (new fields fall back to their column default on migrate).
+- Backfill patch is idempotent: running it twice does not create
+  duplicate registry rows, and it never modifies an `AI Command` record.
+- `ensure_project_app` / `get_available_apps` / Command Center's Project
+  App selector are unchanged — they already read/write this same doctype.
+
+### Version
+- Bumped to 15.3.0 (`ai_factory/__init__.py`).
+
+## 15.2.3 — Build Controller approval action controls (follow-up)
+
+Follow-up within the same version: clicking "Run Next Roadmap Build" could
+already reach `Waiting Approval` correctly, but the Command Center gave no
+way to act on it. Added a status panel + three action buttons wherever a
+Build Controller is awaiting approval — no version bump, since this
+completes 15.2.3's own roadmap-runner UI rather than starting new work.
+
+### Added
+- **`ai_factory.ai_factory.build_controller.approve_and_run_build_controller(controller_name)`**
+  — the "Update and Run" primary action: approves (reusing
+  `approve_build_controller`'s own logic/audit) then immediately calls
+  `run_build_controller`, in one click. System Manager only. Never
+  bypasses approval for Semi-Autonomous (or any) mode — it only ever acts
+  on a controller that already required, and has just received, explicit
+  approval; nothing here skips the approval gate itself.
+- **Command Center**: a Build Controller status panel (Build Controller /
+  Controller Status / Approval Required / Approval Status / Automation
+  Mode / Roadmap Build) now loads on page load and after every relevant
+  action — not only right after clicking "Run Next Roadmap Build" — so a
+  controller left `Waiting Approval` from an earlier visit is still
+  actionable. **Approve**, **Update and Run**, and **Reject** buttons
+  appear only while `approval_status` is `Pending`; each refreshes the
+  panel (and the roadmap summary) afterward. Approve keeps the controller
+  visible without starting execution (`controller_status` only moves
+  `Waiting Approval` -> `Ready`); Reject moves `approval_status` to
+  `Rejected` and `controller_status` to `Cancelled` (no `Rejected` state
+  exists for `controller_status` in the current model) without invoking
+  Claude Code.
+- **Audit**: `approve_build_controller`/`reject_build_controller` messages
+  now read literally "CEO approved/rejected build controller `<code>`
+  (`<user>`)"; a new event type `CEO Approved And Ran Build Controller`
+  covers the combined action distinctly from a plain approve.
+
+### Version
+- Stays 15.2.3 (`ai_factory/__init__.py`) — this build completes the same
+  release's roadmap-runner UI rather than opening a new one.
+
+## 15.2.3 — Allow Factory Core Self-Development
+
+A scoped, explicitly-requested loosening of one existing safety guard, not a
+general relaxation: `ai_factory.ai_factory.runtime.CORE_APPS_NEVER_TARGETABLE`
+previously blocked `project_app` from ever being `frappe`, `erpnext`, or
+`ai_factory`. It now blocks only `frappe`/`erpnext` — `ai_factory` is
+temporarily allowed so the roadmap/CTO-planning/Build-Controller pipeline
+built in 15.2.0-15.2.2 can actually target AI Factory's own codebase for
+Phase 2 self-development automation, which was the whole point of that
+pipeline existing. Every other safety rule is untouched: the blocked
+destructive-command list, `enable_real_development`/`enable_claude_execution`
+gates, execution locking, project-app-name format validation, and the
+path-traversal check in `get_target_paths_for_app` all apply to `ai_factory`
+exactly as they already do to every other project app.
+
+### Changed
+- **`CORE_APPS_NEVER_TARGETABLE`** (`runtime.py`) — narrowed from
+  `{"frappe", "erpnext", "ai_factory"}` to `{"frappe", "erpnext"}`, with a
+  comment marking this temporary and noting it should be re-tightened after
+  the automation roadmap completes. This one constant is the single
+  enforcement point for all three of its call sites
+  (`ensure_project_app`, `get_target_paths_for_app`, `run_migrate`'s
+  install-on-site check), so this narrowing applies consistently
+  everywhere `project_app`/target-app validation happens — nothing else
+  needed to change.
+- **Practical effect**: `project_app = "ai_factory"` no longer throws
+  "reserved app name" at AI Command creation; Claude Code Agent, File
+  Change Capture, Test Runner, Build Runner, and Migration Runner can all
+  now operate against `apps/ai_factory` the same way they already operate
+  against any other target app. `ensure_project_app("ai_factory")` always
+  resolves to the already-installed app directory (never attempts
+  `bench new-app ai_factory`); `run_migrate`'s deployment-agent step
+  always finds `ai_factory` already installed (never attempts
+  `bench install-app ai_factory`) — both existing idempotency checks
+  handle this correctly with no code change needed there.
+
+### Validation
+- `ensure_project_app("ai_factory")` no longer throws; `frappe`/`erpnext`
+  still throw "reserved app name" exactly as before.
+- `get_target_paths_for_app` resolves a real path for `ai_factory`;
+  still throws for `frappe`/`erpnext`.
+- Project-app name format validation, path-traversal checks, the blocked
+  destructive-command list, and the `enable_real_development` gate are
+  unmodified and still apply.
+- Command Center's Project App selector includes `ai_factory` (it was
+  already in `frappe.get_installed_apps()`, which `get_available_apps`
+  already lists — no UI change was needed for this to appear).
+- `create_ai_command` successfully creates an AI Command with
+  `project_app="ai_factory"` for both `Full Pipeline` and
+  `Semi-Autonomous` automation mode without being blocked at creation.
+  Actually letting a live Claude Code process modify `ai_factory`'s own
+  running source was deliberately left untriggered by this validation
+  pass — see Remaining Risks in the build's final report — since
+  starting a real self-modifying execution is a separate, deliberate
+  action for whoever operates this going forward, not something that
+  should happen as a side effect of validating a permission change.
+
+### Version
+- AI Factory bumped 15.2.2 -> 15.2.3 (`ai_factory/__init__.py`). Dashboard
+  version card picks this up automatically via the existing
+  `get_release_info` API — no separate version string to update there.
+
+## 15.2.2 — Autonomous Build Controller
+
+Phase 2.2 concludes its minimum-viable-automation foundation. This build
+connects the roadmap/planning system to the REAL execution pipeline for
+the first time: Roadmap Runner -> AI CTO Planning Engine -> Prompt
+Compiler -> existing Claude Code runtime pipeline -> Review/Test ->
+Deployment -> Audit -> Roadmap update. It reuses the existing Phase 1
+pipeline end to end — no preflight validation, Claude Code connector,
+file change capture, test/build/migrate stage, audit logging, or
+execution lock is bypassed or duplicated. Default behavior remains safe:
+Manual mode runs one build and stops; Semi-Autonomous runs one build,
+updates the roadmap, and waits for a human to approve continuing;
+Autonomous mode may continue on its own but only while every safety gate
+below passes, with `max_auto_steps` defaulting to 1.
+
+### Added
+- **AI Factory Build Controller** (`ai_factory_build_controller`) — one
+  record per roadmap-build execution attempt: links to the roadmap, CTO
+  plan, and roadmap build; controller/approval status; automation mode
+  and execution scope; selected primary agent; a truncated generated-
+  prompt preview; result/failure summaries; and autonomy fields
+  (`continue_after_success`, `max_auto_steps` 1-10, `current_step_number`).
+  `autoname: field:controller_code`. `approval_status = Approved`
+  auto-stamps `approved_by`/`approved_at`; `controller_status = Failed`
+  auto-fills a `failure_reason` if none was captured.
+- **`ai_factory.ai_factory.build_controller`** — new module with all 11
+  spec'd helpers: `create_build_controller_for_next_build`,
+  `create_build_controller_for_plan`, `approve_build_controller`,
+  `reject_build_controller`, `run_build_controller`,
+  `run_next_roadmap_build`, `continue_autonomous_builds`,
+  `update_controller_from_execution`, `finalize_build_controller`,
+  `get_active_build_controller`, `get_build_controller_summary` — plus
+  `pause_build_controller` (backs the Dashboard's "Pause Controller"
+  action; requests cancellation via the existing runtime
+  `cancel_execution`, never a custom cancellation path) and
+  `build_roadmap_execution_plan`, the pure function that composes the
+  Claude-facing development plan text from the roadmap build + CTO plan
+  (role header, official AI Factory description, current version, target
+  build version, roadmap build objective, development plan, technical
+  scope, acceptance criteria, validation checklist, selected agents,
+  dependencies summary, risk summary, automation mode, safety rules, final
+  output requirements). All mutation helpers are System Manager only.
+- **Roadmap-to-runtime prompt generation, without duplicating the runtime
+  engine**: a single, backward-compatible branch was added to
+  `runtime._build_cto_plan` — when an AI Command carries a `roadmap_build`
+  reference, its plan text comes from `build_roadmap_execution_plan`
+  instead of the generic CEO-command-based generator; every other AI
+  Command (every existing freehand CEO Command) takes the exact same path
+  as before, byte-for-byte unchanged. Falls back to the generic plan on
+  any failure, so a roadmap-plan bug can never break plan generation
+  outright.
+- **AI Command** gained 3 new fields (`roadmap_build`, `cto_plan`,
+  `build_controller`, all read-only Links, in a new collapsible "Roadmap
+  Execution" section) — empty for a normal freehand CEO Command, set only
+  when the Build Controller started the execution. This is the field
+  support the spec asked for ("roadmap_build reference if current
+  execution record supports custom fields... controller reference if
+  supported") — it didn't exist before this release, so it was added.
+- **Execution wiring**: `run_build_controller` creates a normal AI Command
+  via the existing `ai_factory.api.create_ai_command` and starts it via
+  the existing `runtime.start_development_execution` — the exact same
+  entry points every CEO Command already uses. Re-verifies (fresh, at run
+  time, not just at plan-generation time) the execution lock, that no
+  other Build Controller is Running, the build's dependencies, and the
+  selected agent's certification/readiness before starting; blocks with a
+  clear reason instead of throwing when any of these aren't ready. If
+  starting the pipeline itself fails, the controller and roadmap build are
+  both marked Failed with the same reason rather than left stuck Running.
+- **Roadmap status updates**: starting a controller marks the roadmap
+  build Running (with `execution_id` stored); a Completed execution marks
+  the roadmap build Completed and refreshes roadmap progress; a Failed
+  execution marks the roadmap build Failed with the failure reason and
+  refreshes roadmap progress, and never continues.
+- **Semi-Autonomous continuation**: after a successful Semi-Autonomous
+  build, the controller's `result_summary` is appended with "Build
+  completed. Next roadmap build is ready for approval." — the next build
+  is never started automatically; `run_next_roadmap_build`/the Command
+  Center action are how a human continues it.
+- **Autonomous mode safety gates** (`_autonomous_stop_reason`, checked
+  fresh before every continuation step, not assumed from stale state):
+  stops if the previous execution failed or was flagged Blocked risk, if
+  `max_auto_steps` is reached, if the runtime execution lock is active or
+  another Build Controller is Running, if the roadmap has no next build or
+  its dependencies aren't complete, if the next build's `approval_policy`
+  is CEO/System-Manager-Approval-Required, if its `estimated_complexity`
+  is Critical, if the selected agent's certification/readiness requires
+  approval, or if runtime health is Failed. Any one of these being true
+  stops the chain and logs why; none of them being true is required to
+  continue even one more step.
+- **Command Center**: a "Run Next Roadmap Build" button (System Manager
+  only) using the active roadmap and the existing Automation Mode
+  selector — creates/reuses the CTO plan, creates/reuses a Build
+  Controller, and starts execution or reports why it's waiting (approval,
+  blocked, etc.). The existing CEO Command flow is completely untouched;
+  nothing forces a freehand command through the roadmap.
+- **Dashboard**: a new "Autonomous Build Controller" card (controller
+  status, current roadmap build, automation mode, runtime execution
+  status, next build, approval status, last result) wired into
+  `runtime.refresh_dashboard` via a lazily-imported, defensively-wrapped
+  `build_controller.get_build_controller_summary` call.
+- **AI Factory Workspace**: reorganized into logical groups — Command
+  Center, Runtime, Agents, Roadmap & Planning, Automation, Audit &
+  Knowledge — with links added for AI Factory Roadmap/Roadmap Phase/
+  Roadmap Build/CTO Plan/Build Controller and every Phase 2.1 Agent
+  Architecture DocType (Agent, Agent Assignment, Prompt Template, Agent
+  Memory, Skill, Tool, Agent Skill, Agent Tool, Agent KPI, Agent Handoff,
+  Agent Specialization, Agent Learning Event, Agent Certification, Agent
+  Readiness Check). No existing link duplicated.
+- **AI Runtime Audit Log** `event_type` gained 10 new options: `Build
+  Controller Created`, `Build Controller Approved`, `Build Controller
+  Rejected`, `Build Controller Started`, `Build Controller Blocked`,
+  `Prompt Generated From Roadmap`, `Runtime Execution Linked`, `Build
+  Completed`, `Build Failed`, `Autonomous Continuation Stopped`. The full
+  compiled prompt is never stored in the audit log — only a truncated
+  (~1500 char) preview; the complete roadmap-derived plan lives on the
+  linked AI Command's existing `ai_cto_plan` field, same as any other
+  execution's plan.
+
+### Permissions
+- **AI Factory Build Controller**: System Manager (full CRUD) + `All` role
+  (read-only). Creating, approving, rejecting, running, and continuing
+  controllers is System Manager only (`frappe.only_for`); normal users
+  cannot run autonomous builds. `update_controller_from_execution` itself
+  has no extra gate (a read/sync helper), but everything it can trigger
+  (`finalize_build_controller` and the roadmap mutations underneath it)
+  remains System Manager gated.
+
+### Notes
+- `generate_runtime_audit_report`'s own report format was intentionally
+  left unmodified — controller/roadmap/CTO-plan context is captured as
+  separate audit log entries (tagged to the execution once it exists)
+  rather than by changing that existing report generator, to avoid a
+  riskier touch to an established function this release didn't need to
+  change.
+- Autonomous continuation only ever advances one step per
+  `continue_autonomous_builds` call, since execution is asynchronous
+  (`frappe.enqueue`) — further steps happen when
+  `finalize_build_controller` (invoked once that execution completes)
+  calls it again, bounded by `max_auto_steps`.
+
+### Version
+- AI Factory bumped 15.2.1 -> 15.2.2 (`ai_factory/__init__.py`). Dashboard
+  version card picks this up automatically via the existing
+  `get_release_info` API — no separate version string to update there.
+
+## 15.2.1 — AI CTO Planning Engine
+
+Phase 2.2 continues. This build reads the roadmap, identifies the next
+eligible build, validates its dependencies, selects agents (preferring
+certified/ready ones), and generates a structured development plan. It
+does **not** execute the next build automatically, does **not** invoke
+Claude Code from the roadmap, and does **not** replace the existing CEO
+Command pipeline — plan preparation only. Existing Phase 1 runtime, Phase
+2.1 Agent Architecture, and 15.2.0 Roadmap Runner behavior is unchanged.
+
+### Added
+- **AI Factory CTO Plan** (`ai_factory_cto_plan`) — a structured, generated
+  development plan for one roadmap build (objective, development plan,
+  technical scope, selected agents, dependency/risk summaries, approval
+  requirement, acceptance criteria, validation checklist). `autoname:
+  field:plan_code`. One active (non-Superseded/Rejected) plan per
+  roadmap_build is enforced at the DocType level; approving a plan
+  auto-stamps `approved_by`/`approved_at` if not already set.
+- **`ai_factory.ai_factory.cto_planning`** — new module with 9 helpers:
+  `generate_cto_plan_for_next_build`, `generate_cto_plan_for_build`,
+  `get_latest_cto_plan`, `approve_cto_plan`, `reject_cto_plan`,
+  `supersede_old_cto_plans`, `check_build_dependencies`,
+  `select_agents_for_roadmap_build`, `build_cto_development_plan`. Plan
+  generation is idempotent per roadmap_build — calling it again returns
+  the existing active plan rather than creating a duplicate. Never invokes
+  Claude Code; never writes outside `AI Factory CTO Plan`.
+- **Agent selection** (`select_agents_for_roadmap_build`) — ranks
+  candidates by certification: Certified/Certified with Conditions first,
+  then active-but-uncertified, and only falls back to a Failed/Revoked
+  agent when nothing else is selectable (always sets `approval_required`
+  in that case). Candidate lists come from the build's own `primary_agent`
+  seed hint, its `default_division` (with the same frontend/UI vs.
+  report/dashboard keyword refinement `assignments.
+  select_claude_code_agent_code` already uses for Engineering Division),
+  and a KPI performance-grade check as a lightweight "skills/specialization
+  if available" signal. Every Full Pipeline plan includes Review & Test
+  Agent as a supporting agent; Knowledge Engineer is included whenever
+  active; Deployment Agent is added when the build's text mentions
+  deployment/install/migrate/build/release/runtime operation.
+- **Dependency validation** (`check_build_dependencies`) — reuses the same
+  `dependency_versions` semantics as `roadmap.get_next_roadmap_build`; a
+  build with unmet dependencies gets a `Blocked` plan with the missing
+  versions named, never a thrown error.
+- **Planning preview API** — `preview_next_cto_plan(roadmap_code=None,
+  automation_mode=None)` and `preview_cto_plan_for_build(build_version,
+  roadmap_code=None, automation_mode=None)`, both System Manager only.
+  Generate-or-retrieve the plan and return it in full; never execute
+  Claude Code or start runtime execution; friendly error if there's no
+  active roadmap or nothing left to plan.
+- **Command Center**: a "Preview AI CTO Plan" button (System Manager only,
+  next to the existing Development Roadmap summary panel) opens a dialog
+  with the next build's plan — build, planning status, primary/supporting
+  agents, approval requirement, and the full development plan text. Does
+  not execute anything.
+- **Dashboard**: the Development Roadmap card now also shows Planning
+  Status, Approval Required, and Selected Primary Agent for the next
+  build's latest plan (if one has been generated) — wired into
+  `runtime.refresh_dashboard` via a lazily-imported, defensively-wrapped
+  `cto_planning.get_latest_cto_plan` call that can never break the rest of
+  the dashboard.
+- **AI Runtime Audit Log** `event_type` gained 6 new options: `CTO Plan
+  Generated`, `CTO Plan Approved`, `CTO Plan Rejected`, `CTO Plan Blocked`,
+  `CTO Plan Superseded`, `Agent Selection Warning`.
+
+### Permissions
+- **AI Factory CTO Plan**: System Manager (full CRUD) + `All` role
+  (read-only) — same convention as every other AI Factory DocType.
+  Generating, approving, rejecting, and superseding plans is System
+  Manager only (`frappe.only_for`); any user with read access can view an
+  existing plan via `get_latest_cto_plan`.
+
+### Notes
+- Skills/Specialization integration (spec: "if available") is
+  intentionally lightweight in this release — no roadmap build currently
+  maps to a specific required skill or specialization category, so the
+  only concrete signal used today is KPI `performance_grade` (flagging D/F
+  grades as a risk note). A build↔skill/specialization mapping is left for
+  a future release.
+- Execution scope for every generated plan is fixed to `Full Pipeline` —
+  roadmap builds have no per-build execution-scope hint of their own yet,
+  and Full Pipeline is the system-wide default established in 15.2.0.
+
+### Version
+- AI Factory bumped 15.2.0 -> 15.2.1 (`ai_factory/__init__.py`). Dashboard
+  version card picks this up automatically via the existing
+  `get_release_info` API — no separate version string to update there.
+
+## 15.2.0 — Roadmap Runner
+
+Phase 2.2 (Minimum Viable Automation) begins. This build adds the roadmap
+storage/tracking foundation only — it does **not** execute builds
+automatically, does **not** generate Claude prompts, and does **not**
+replace the existing CEO Command pipeline. Existing Phase 1 runtime and
+Phase 2.1 Agent Architecture behavior is unchanged: Execution Scope keeps
+its four existing options with Full Pipeline as the default, and Manual
+Automation Mode behaves exactly as every prior release.
+
+### Added
+- **AI Factory Roadmap** (`ai_factory_roadmap`) — top-level roadmap record
+  (name/code/type, status, automation_mode, start/current/target version,
+  owner, rolled-up progress fields). `autoname: field:roadmap_code`.
+- **AI Factory Roadmap Phase** (`ai_factory_roadmap_phase`) — one phase
+  under a roadmap (code/title/number, objective/description, status,
+  version range, `depends_on_phase`, default automation mode, rolled-up
+  build counts). Active roadmap+phase_code combination is enforced unique.
+- **AI Factory Roadmap Build** (`ai_factory_roadmap_build`) — one build
+  under a phase (version/title/code, objective/description/business
+  value, approval_policy, automation_mode, default_division,
+  primary_agent, estimated_complexity, acceptance criteria/validation
+  checklist, dependency_versions, timing). `autoname: field:build_code`.
+  Active roadmap+build_version combination is enforced unique; `status =
+  Completed` auto-stamps `completed_at` if not already set.
+- **`ai_factory.ai_factory.roadmap`** — new module with 9 helpers:
+  `initialize_factory_roadmap`, `get_active_factory_roadmap`,
+  `get_roadmap_progress`, `get_next_roadmap_build`,
+  `mark_roadmap_build_running`, `mark_roadmap_build_completed`,
+  `mark_roadmap_build_failed`, `refresh_roadmap_progress`,
+  `get_remaining_roadmap_builds`. All mutation helpers are System-Manager
+  gated (`frappe.only_for`); read helpers are usable by any user with the
+  DocTypes' existing `All`-role read access. None of these execute Claude
+  Code or generate prompts — pure tracking only.
+- **Master roadmap seed** — `ai_factory.patches.v15_2.seed_factory_roadmap`
+  (added to `patches.txt` after the v15_1 agent-seeding patches, so
+  `primary_agent` Links resolve) seeds "AI Software Factory v15 Master
+  Roadmap" (`ai_factory_v15_master_roadmap`) idempotently: Phase 1 (Runtime
+  MVP, Completed, no enumerated builds), Phase 2.1 (Agent Architecture,
+  Completed, 13 builds 15.1.0–15.1.12 all Completed), Phase 2.2 (Minimum
+  Viable Automation, Running — 15.2.0 Running→Completed by this release,
+  15.2.1/15.2.2 Pending), and Phases 2.3–2.9 (Project Registry through
+  Knowledge Engine & Factory OS Preparation, Pending, 5–6 suggested builds
+  each). 55 builds total, every one carrying objective, description,
+  business value, approval_policy, automation_mode, default_division,
+  primary_agent (where a seeded agent fits), estimated_complexity,
+  acceptance criteria, validation checklist, dependency_versions, and a
+  roadmap-wide sequence number.
+- **Automation Mode** field on **AI Command** (Select: Manual /
+  Semi-Autonomous / Autonomous, default Manual) — stored with the
+  execution for future automatic roadmap planning. Does not change
+  execution behavior this release. Added to the Command Center form next
+  to Execution Mode, with a friendly note ("Automation Mode is prepared.
+  Automatic roadmap execution will activate in upcoming builds.") shown
+  when Semi-Autonomous/Autonomous is selected. `ai_factory.api.
+  create_ai_command` gained an `automation_mode` parameter (default
+  "Manual") stored as-is.
+- **Command Center roadmap summary** — a new "Development Roadmap" panel
+  next to Recent AI Commands showing Active Roadmap, Current Version,
+  Progress, Next Build, and Automation Mode, backed by
+  `ai_factory.ai_factory.roadmap.get_roadmap_progress`.
+- **Dashboard "Development Roadmap" card** — a new sidebar card (next to
+  the existing AI Factory Version card) showing Active Roadmap, Current
+  Phase, Next Build, Completed/Total Builds, and a progress bar. Wired
+  into `ai_factory.ai_factory.runtime.refresh_dashboard` via a lazy import
+  of `get_roadmap_progress` (never raises, so a roadmap failure can't break
+  the rest of the dashboard). No existing card removed or restructured.
+- **AI Runtime Audit Log** `event_type` gained 4 new options: `Roadmap
+  Initialized`, `Roadmap Progress Refreshed`, `Roadmap Build Status
+  Changed`, `Roadmap Next Build Calculated` — written by the roadmap
+  module via the existing `create_audit_log` (never blocks/raises, same
+  5s dedup window). "Next build calculated" is logged once per
+  `refresh_roadmap_progress` call (i.e. after initialize/mark_*), not on
+  every dashboard poll.
+- Workspace sidebar links for all 3 new DocTypes under the existing "AI
+  Factory" card.
+
+### Permissions
+- All 3 new DocTypes: System Manager (full CRUD) + `All` role (read-only)
+  — matching the existing AI Command / AI Runtime Audit Log convention.
+  Normal users can read roadmap state; only System Manager can
+  initialize, edit, or refresh it.
+
+### Version
+- AI Factory bumped 15.1.12 -> 15.2.0 (`ai_factory/__init__.py`). Dashboard
+  version card picks this up automatically via the existing
+  `get_release_info` API — no separate version string to update there.
+
 ## 15.1.12 — Agent Form Button Cleanup
 
 Pure frontend cleanup — no backend methods removed, no DocTypes touched, no

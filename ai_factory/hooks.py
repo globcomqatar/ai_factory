@@ -161,11 +161,29 @@ page_js = {
 # expires_at has passed into Expired — see
 # ai_factory.ai_factory.certification.expire_old_certifications. Idempotent;
 # never touches an already Expired/Revoked record.
+#
+# Autonomous Build Controller (15.2.2): syncs every Running Build Controller
+# from its linked execution every 5 minutes — the actual mechanism that lets
+# Autonomous mode continue a chain on its own (see
+# build_controller.sync_running_build_controllers's own docstring). Separate
+# from the hourly safety-net sweeps above since an active pipeline is far
+# more time-sensitive than a stale-lock/expired-certification check.
+#
+# Workspace Synchronization (15.4.6): a full app-wide reconciliation sweep —
+# deliberately NOT run on every pipeline execution (see
+# workspace_sync.reconcile_workspace's own docstring: workspace drift comes
+# from causes uncorrelated with "a build just ran" — manual doctype
+# creation, hand-edited JSON, a deleted link) — belongs with the other
+# hourly safety-net sweeps above, not the 5-minute build-controller sync.
 scheduler_events = {
 	"hourly": [
 		"ai_factory.ai_factory.runtime.clear_stale_execution_locks",
 		"ai_factory.ai_factory.certification.expire_old_certifications",
+		"ai_factory.ai_factory.workspace_sync.reconcile_all_project_workspaces",
 	],
+	"cron": {
+		"*/5 * * * *": ["ai_factory.ai_factory.build_controller.sync_running_build_controllers"],
+	},
 }
 
 # Testing

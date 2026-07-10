@@ -14,3 +14,9 @@ ai_factory.patches.v15_1.seed_default_agent_kpis
 ai_factory.patches.v15_1.seed_default_agent_specializations
 ai_factory.patches.v15_1.seed_default_agent_certifications
 ai_factory.patches.v15_1.refresh_agent_certification_data
+ai_factory.patches.v15_2.seed_factory_roadmap
+ai_factory.patches.v15_3.backfill_project_registry
+ai_factory.patches.v15_3.migrate_project_lifecycle_status
+ai_factory.patches.v15_4.seed_default_work_order_types
+ai_factory.patches.v15_4.seed_default_work_order_templates
+ai_factory.patches.v15_4.refresh_workspace_completion_guidelines

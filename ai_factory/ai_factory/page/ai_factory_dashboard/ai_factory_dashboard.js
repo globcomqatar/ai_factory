@@ -8,18 +8,40 @@ frappe.provide("ai_factory");
 // priority order for ai_factory_pick_representative_step(). No "CEO" card —
 // the CEO is the one issuing the command, not a pipeline stage, so the
 // pipeline starts at AI CTO Agent.
+//
+// 15.4.8 — Pipeline Restore: back to exactly 5 visible stages. The 15.4.6
+// "Knowledge Engineer" card (which grouped Workspace Synchronization,
+// Workspace Validation, and Knowledge Update) is removed — a slow/warning/
+// failed Knowledge Update made a completed build visually look blocked, even
+// though Final Result never actually depended on it. Knowledge Update itself
+// still runs (as background/post-processing after Final Result is decided —
+// see runtime.py's run_knowledge_capture_background) and is still fully
+// audited, it's just no longer part of this display array or its progress
+// count. Workspace Synchronization/Validation still run exactly where they
+// did before (right after Migration) — they're now grouped into the
+// Deployment Agent card instead, so Workspace Validation still gets no
+// pipeline card of its own.
 const AI_FACTORY_PIPELINE_DISPLAY_STAGES = [
 	{ key: "AI CTO Agent", label: "AI CTO Agent", icon: "organization", steps: ["AI CTO Agent"] },
 	{ key: "Claude Code Agent", label: "Claude Code Agent", icon: "tool", steps: ["Preflight Check", "Claude Code Agent"] },
 	{ key: "Review & Test Agent", label: "Review & Test Agent", icon: "quality-3", steps: ["File Change Capture", "Test Runner"] },
-	{ key: "Deployment Agent", label: "Deployment Agent", icon: "setting-gear", steps: ["Build Runner", "Migration Runner"] },
+	{
+		key: "Deployment Agent",
+		label: "Deployment Agent",
+		icon: "setting-gear",
+		steps: ["Build Runner", "Migration Runner", "Workspace Synchronization", "Workspace Validation"],
+	},
 	{ key: "Final Result", label: "Final Result", icon: "solid-success", steps: ["Final Result"] },
 ];
 
 // Picks the step that best represents a display stage grouping several real
 // steps: a Failed step always wins (surface the problem), then a Running/live
-// one, then — once every step in the group is Completed/Skipped — the last
-// one (the group's own final outcome), otherwise the first (nothing started).
+// one, then — once every step in the group is Completed/Skipped/Warning — a
+// Warning step wins next (15.4.7: a non-blocking Workspace Validation
+// failure — e.g. Enforce Workspace Validation disabled — must not read as
+// Failed, but should still be visible rather than being hidden behind the
+// group's last step), otherwise the last one (the group's own final
+// outcome), otherwise the first (nothing started).
 function ai_factory_pick_representative_step(by_name, step_names) {
 	const group = (step_names || []).map((n) => by_name[n]).filter(Boolean);
 	if (!group.length) return null;
@@ -30,8 +52,13 @@ function ai_factory_pick_representative_step(by_name, step_names) {
 	const running = group.find((s) => s.status === "Running" || cint(s.is_live));
 	if (running) return running;
 
-	const all_done = group.every((s) => s.status === "Completed" || s.status === "Skipped");
-	if (all_done) return group[group.length - 1];
+	const terminal_statuses = ["Completed", "Skipped", "Warning"];
+	const all_done = group.every((s) => terminal_statuses.includes(s.status));
+	if (all_done) {
+		const warning = group.find((s) => s.status === "Warning");
+		if (warning) return warning;
+		return group[group.length - 1];
+	}
 
 	return group[0];
 }
@@ -58,6 +85,7 @@ function ai_factory_compute_stage_summary(steps) {
 	const total_steps = stages.length;
 	const completed_steps = stages.filter((s) => s && s.status === "Completed").length;
 	const failed_steps = stages.filter((s) => s && s.status === "Failed").length;
+	const warning_steps = stages.filter((s) => s && s.status === "Warning").length;
 	const running_steps = stages.filter((s) => s && (s.status === "Running" || cint(s.is_live))).length;
 	const progress_sum = stages.reduce((sum, s) => sum + cint(s && s.progress), 0);
 
@@ -65,6 +93,7 @@ function ai_factory_compute_stage_summary(steps) {
 		total_steps,
 		completed_steps,
 		failed_steps,
+		warning_steps,
 		running_steps,
 		overall_progress: total_steps ? Math.round((progress_sum / total_steps) * 100) / 100 : 0,
 	};
@@ -78,6 +107,11 @@ const AI_FACTORY_STATUS_COLORS = {
 	"Running Claude Code": "orange",
 	Testing: "blue",
 	Completed: "green",
+	// 15.4.7 — Enforce Workspace Validation disabled: a non-blocking Workspace
+	// Validation failure completes the build with a warning instead of
+	// failing it — see runtime.py's mark_ready_for_frontend_testing.
+	"Completed With Warnings": "orange",
+	"Failed (Non-Blocking)": "orange",
 	Failed: "red",
 	Waiting: "gray",
 	Running: "blue",
@@ -106,6 +140,21 @@ const AI_FACTORY_STATUS_COLORS = {
 	"In Review": "blue",
 	Expired: "gray",
 	Revoked: "red",
+	// AI Factory CTO Plan planning_status (15.2.1) — Draft/Blocked/Rejected
+	// already covered above.
+	Ready: "green",
+	Approved: "green",
+	Superseded: "gray",
+	// AI Factory Build Controller controller_status (15.2.2) —
+	// Draft/Running/Completed/Failed/Cancelled/Blocked already covered above.
+	"Waiting Approval": "orange",
+	Paused: "gray",
+	// 15.4.9 — Workspace Synchronization for New Features: Build Controller
+	// workspace_update_status/workspace_validation_status/workspace_sync_status
+	// — Not Required/Pending/Failed already covered above.
+	"Not Required": "gray",
+	Updated: "blue",
+	Validated: "green",
 };
 
 const AI_FACTORY_LOG_TABS = [
@@ -114,6 +163,8 @@ const AI_FACTORY_LOG_TABS = [
 	{ key: "Test Runner", label: "Tests" },
 	{ key: "Build Runner", label: "Build" },
 	{ key: "Migration Runner", label: "Migration" },
+	{ key: "Workspace Synchronization", label: "Workspace Sync" },
+	{ key: "Workspace Validation", label: "Workspace Validation" },
 ];
 
 function ai_factory_format_duration(seconds) {
@@ -147,6 +198,14 @@ frappe.pages["ai-factory-dashboard"].on_page_show = function (wrapper) {
 	}
 };
 
+// Command statuses that mean the execution is over — the Live Terminal stops
+// polling (permanently, not just until reconnect) once one of these is
+// reached, matching every other "is this execution still active" check in
+// this file.
+const AI_FACTORY_TERMINAL_STOPPED_STATUSES = ["Completed", "Completed With Warnings", "Failed", "Cancelled", "Stopped"];
+const AI_FACTORY_TERMINAL_MAX_RENDERED_LINES = 1000;
+const AI_FACTORY_TERMINAL_AUTO_SCROLL_STORAGE_KEY = "ai_factory_live_terminal_auto_scroll";
+
 ai_factory.Dashboard = class Dashboard {
 	constructor(page) {
 		this.page = page;
@@ -154,10 +213,24 @@ ai_factory.Dashboard = class Dashboard {
 		this.ai_command = null;
 		this.active_log_tab = "all";
 		this.recent_commands_extra = {};
+
+		// Live Terminal (15.3.5) state — fully independent of the existing
+		// Live Execution Log card/ai_factory_update handling above.
+		this.terminal_execution_id = null;
+		this.terminal_max_sequence = 0;
+		this.terminal_paused = false;
+		this.terminal_pending_while_paused = [];
+		this.terminal_auto_scroll = this.get_persisted_terminal_auto_scroll();
+		this.terminal_poll_interval = null;
+		this.terminal_poll_in_flight = false;
+		this.terminal_connected = true;
+		this.terminal_finished = false;
+
 		this.make();
 		this.bind_realtime();
 		this.start_polling();
 		this.load_version_info();
+		this.bind_terminal_realtime();
 	}
 
 	make() {
@@ -237,7 +310,7 @@ ai_factory.Dashboard = class Dashboard {
 						</div>
 
 						<div class="af-card af-error-summary-card" style="display: none;">
-							<div class="af-card-title">${__("Error Summary")}</div>
+							<div class="af-card-title af-error-summary-title">${__("Error Summary")}</div>
 							<div class="af-error-summary-body" style="margin-top: 10px;"></div>
 						</div>
 
@@ -255,6 +328,14 @@ ai_factory.Dashboard = class Dashboard {
 							<div class="af-card-title">${__("Agent Assignments")}</div>
 							<div class="af-table-wrap" style="margin-top: 10px;">
 								<div class="af-agent-assignments-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-work-order-card">
+							<div class="af-card-title">${__("Work Order Progress")}</div>
+							<div class="af-work-order-summary" style="margin-top: 10px;"></div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-work-order-body"></div>
 							</div>
 						</div>
 
@@ -329,6 +410,43 @@ ai_factory.Dashboard = class Dashboard {
 							<div class="af-terminal-body"></div>
 						</div>
 
+						<div class="af-card af-live-terminal-card">
+							<div class="af-card-head">
+								<div class="af-card-title">${__("Live Terminal")}</div>
+								<span class="af-live-terminal-conn af-live-terminal-conn-live">${__("● LIVE")}</span>
+							</div>
+							<div class="af-live-terminal-meta">
+								<div class="af-live-terminal-meta-item">
+									<span class="af-live-terminal-meta-label">${__("Execution")}</span>
+									<span class="af-live-terminal-execution-id">—</span>
+								</div>
+								<div class="af-live-terminal-meta-item">
+									<span class="af-live-terminal-meta-label">${__("Build Controller")}</span>
+									<span class="af-live-terminal-controller">—</span>
+								</div>
+								<div class="af-live-terminal-meta-item">
+									<span class="af-live-terminal-meta-label">${__("Active Source")}</span>
+									<span class="af-live-terminal-active-source">—</span>
+								</div>
+								<div class="af-live-terminal-meta-item">
+									<span class="af-live-terminal-meta-label">${__("Status")}</span>
+									<span class="af-live-terminal-status">—</span>
+								</div>
+							</div>
+							<div class="af-live-terminal-controls">
+								<label class="af-live-terminal-control">
+									<input type="checkbox" class="af-live-terminal-autoscroll-toggle" checked />
+									${__("Auto-scroll")}
+								</label>
+								<button class="btn btn-default btn-xs af-live-terminal-pause">${__("Pause")}</button>
+								<button class="btn btn-default btn-xs af-live-terminal-copy">${__("Copy visible logs")}</button>
+								<button class="btn btn-default btn-xs af-live-terminal-clear">${__("Clear view")}</button>
+								<button class="btn btn-default btn-xs af-live-terminal-expand">${__("Expand")}</button>
+								<button class="btn btn-default btn-xs af-live-terminal-view-full">${__("View full stored log")}</button>
+							</div>
+							<div class="af-live-terminal-body"><div class="af-live-terminal-empty">${__("No output yet.")}</div></div>
+						</div>
+
 						<div class="af-card af-checklist-card">
 							<div class="af-card-head">
 								<div>
@@ -350,6 +468,13 @@ ai_factory.Dashboard = class Dashboard {
 							<div class="af-card-title">${__("Recent Executions")}</div>
 							<div class="af-table-wrap" style="margin-top: 10px;">
 								<div class="af-recent-executions-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-project-health-card">
+							<div class="af-card-title">${__("Project Health")}</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-project-health-body"></div>
 							</div>
 						</div>
 
@@ -399,6 +524,23 @@ ai_factory.Dashboard = class Dashboard {
 								<div class="af-empty-state">${__("Loading...")}</div>
 							</div>
 						</div>
+						<div class="af-card af-roadmap-card">
+							<div class="af-card-title">${__("Development Roadmap")}</div>
+							<div class="af-roadmap-body" style="margin-top: 10px;">
+								<div class="af-empty-state">${__("Loading...")}</div>
+							</div>
+						</div>
+						<div class="af-card af-build-controller-card">
+							<div class="af-card-title">${__("Autonomous Build Controller")}</div>
+							<div class="af-build-controller-body" style="margin-top: 10px;">
+								<div class="af-empty-state">${__("Loading...")}</div>
+							</div>
+							<div class="af-build-controller-actions" style="margin-top: 10px; display: none;">
+								<button class="af-btn af-btn-ghost af-btn-sm btn-continue-next-build">${__("Continue Next Build")}</button>
+								<button class="af-btn af-btn-success af-btn-sm btn-approve-controller">${__("Approve Controller")}</button>
+								<button class="af-btn af-btn-ghost af-btn-sm btn-pause-controller">${__("Pause Controller")}</button>
+							</div>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -442,6 +584,22 @@ ai_factory.Dashboard = class Dashboard {
 			this.renderLiveLogs(this.data || {});
 		});
 
+		// Live Terminal (15.3.5) controls — independent of the Live Execution
+		// Log card's tab handler above.
+		this.$wrapper.on("change", ".af-live-terminal-autoscroll-toggle", (e) => {
+			this.terminal_auto_scroll = $(e.currentTarget).is(":checked");
+			this.persist_terminal_auto_scroll(this.terminal_auto_scroll);
+			if (this.terminal_auto_scroll) this.scroll_terminal_to_bottom();
+		});
+		this.$wrapper.on("click", ".af-live-terminal-pause", () => this.toggle_terminal_pause());
+		this.$wrapper.on("click", ".af-live-terminal-copy", () => this.copy_terminal_visible_logs());
+		this.$wrapper.on("click", ".af-live-terminal-clear", () => this.clear_terminal_view());
+		this.$wrapper.on("click", ".af-live-terminal-expand", () => this.toggle_terminal_expand());
+		this.$wrapper.on("click", ".af-live-terminal-view-full", () => {
+			if (!this.terminal_execution_id) return;
+			frappe.set_route("List", "AI Runtime Terminal Log", { execution_id: this.terminal_execution_id });
+		});
+
 		this.$wrapper.on("click", ".btn-item-pass, .btn-item-fail, .btn-item-block", (e) => {
 			const $item = $(e.currentTarget).closest(".af-checklist-item");
 			const item_name = $item.attr("data-item");
@@ -458,8 +616,13 @@ ai_factory.Dashboard = class Dashboard {
 
 		this.$wrapper.on("click", ".btn-cancel-execution", () => this.cancel_execution());
 		this.$wrapper.on("click", ".btn-retry-step", () => this.retry_failed_step());
+		this.$wrapper.on("click", ".btn-recalculate-final-result", () => this.recalculate_final_result());
 		this.$wrapper.on("click", ".btn-run-smoke-test", () => this.run_smoke_test());
 		this.$wrapper.on("click", ".btn-generate-audit", () => this.generate_audit_report());
+
+		this.$wrapper.on("click", ".btn-continue-next-build", () => this.continue_next_build());
+		this.$wrapper.on("click", ".btn-approve-controller", () => this.approve_build_controller());
+		this.$wrapper.on("click", ".btn-pause-controller", () => this.pause_build_controller());
 
 		this.$wrapper.on("click", ".af-recent-execution-row", (e) => {
 			const command = $(e.currentTarget).attr("data-command");
@@ -573,6 +736,33 @@ ai_factory.Dashboard = class Dashboard {
 		});
 	}
 
+	recalculate_final_result() {
+		if (!this.ai_command) {
+			frappe.msgprint(__("Create or open an AI Command from the AI Command Center first."));
+			return;
+		}
+		frappe.confirm(
+			__(
+				"Recalculate this execution's Final Result to Completed With Warnings? Only use this when Workspace Validation was the sole recorded failure and Enforce Workspace Validation is now disabled. The original audit trail is kept as-is."
+			),
+			() => {
+				frappe.call({
+					method: "ai_factory.ai_factory.runtime.recalculate_final_result",
+					args: { ai_command: this.ai_command },
+					freeze: true,
+					freeze_message: __("Recalculating final result..."),
+					callback: (r) => {
+						if (r.message) {
+							frappe.show_alert({ message: __("Final Result recalculated to {0}", [r.message.status]), indicator: "orange" });
+							this.refresh_data();
+						}
+					},
+					error: (r) => ai_factory.handle_call_error(r),
+				});
+			}
+		);
+	}
+
 	run_smoke_test() {
 		if (!this.ai_command) {
 			frappe.msgprint(__("Create or open an AI Command from the AI Command Center first."));
@@ -607,6 +797,60 @@ ai_factory.Dashboard = class Dashboard {
 					this.$wrapper.find(".ai-audit-report-card").prop("open", true);
 				}
 			},
+		});
+	}
+
+	// 15.2.2 Autonomous Build Controller actions. Server-side
+	// frappe.only_for("System Manager") is authoritative regardless of the
+	// client-side visibility toggles in renderBuildControllerSummary.
+	continue_next_build() {
+		if (!this._latest_build_controller_name) return;
+		frappe.call({
+			method: "ai_factory.ai_factory.build_controller.continue_autonomous_builds",
+			args: { controller_name: this._latest_build_controller_name },
+			freeze: true,
+			freeze_message: __("Continuing to next roadmap build..."),
+			callback: (r) => {
+				const message = r.message || {};
+				frappe.show_alert({
+					message: message.continued ? __("Next build started") : __("Not continued: {0}", [message.reason || ""]),
+					indicator: message.continued ? "blue" : "orange",
+				});
+				this.refresh_data();
+			},
+			error: (r) => ai_factory.handle_call_error(r),
+		});
+	}
+
+	approve_build_controller() {
+		if (!this._latest_build_controller_name) return;
+		frappe.confirm(__("Approve this Build Controller? This clears it to run."), () => {
+			frappe.call({
+				method: "ai_factory.ai_factory.build_controller.approve_build_controller",
+				args: { controller_name: this._latest_build_controller_name },
+				freeze: true,
+				callback: () => {
+					frappe.show_alert({ message: __("Build Controller approved"), indicator: "green" });
+					this.refresh_data();
+				},
+				error: (r) => ai_factory.handle_call_error(r),
+			});
+		});
+	}
+
+	pause_build_controller() {
+		if (!this._latest_build_controller_name) return;
+		frappe.confirm(__("Pause this Build Controller? The current stage finishes, then the next one is skipped."), () => {
+			frappe.call({
+				method: "ai_factory.ai_factory.build_controller.pause_build_controller",
+				args: { controller_name: this._latest_build_controller_name },
+				freeze: true,
+				callback: () => {
+					frappe.show_alert({ message: __("Pause requested"), indicator: "orange" });
+					this.refresh_data();
+				},
+				error: (r) => ai_factory.handle_call_error(r),
+			});
 		});
 	}
 
@@ -704,12 +948,13 @@ ai_factory.Dashboard = class Dashboard {
 
 		this.renderHeader(data);
 		this.renderKpiCards(data);
-		this.renderCurrentCommand(data.command, data.steps || []);
+		this.renderCurrentCommand(data.command, data.steps || [], data.settings || {});
 		this.render_claude_disabled_banner(data.settings || {});
 		this.render_manual_review_banner(data.command);
 		this.render_cto_plan(data.command);
 		this.renderPipeline(data.steps || []);
 		this.renderAgentAssignments(data.agent_assignments || []);
+		this.renderWorkOrderProgress(data.work_order_summary, data.work_orders || []);
 		this.renderAgentMemory(data.agent_memories || []);
 		this.renderSkillsToolsSummary(data.skills_tools_summary);
 		this.renderAgentPerformance(data.agent_performance_summary);
@@ -718,10 +963,14 @@ ai_factory.Dashboard = class Dashboard {
 		this.renderAgentCertification(data.certification_summary, data.skills_tools_summary);
 		this.renderRoleProfiles(data.role_profile_summary);
 		this.renderLiveLogs(data);
+		this.render_live_terminal_meta(data);
 		this.render_execution_summary_rows(data.command);
 		this.renderProgressSummary(ai_factory_compute_stage_summary(data.steps || []));
 		this.renderRecentExecutions(data.recent_commands || []);
 		this.render_persisted_audit_report(data.command);
+		this.renderRoadmapProgress(data.roadmap_progress);
+		this.renderBuildControllerSummary(data.build_controller_summary);
+		this.renderProjectHealth(data.project_health_summary || []);
 
 		if (data.validation_items !== undefined) {
 			this.renderValidationChecklist(data.validation_items, data.command);
@@ -729,8 +978,8 @@ ai_factory.Dashboard = class Dashboard {
 		if (data.runtime_health !== undefined) {
 			this.renderRuntimeHealth(data.runtime_health);
 		}
-		if (data.error_summary !== undefined) {
-			this.render_error_summary(data.error_summary);
+		if (data.error_summary !== undefined || data.warning_summary !== undefined) {
+			this.render_error_summary(data.error_summary, data.warning_summary);
 		}
 	}
 
@@ -745,7 +994,7 @@ ai_factory.Dashboard = class Dashboard {
 
 	renderProgressBar(progress, status) {
 		progress = cint(progress);
-		const color = { Running: "blue", Completed: "green", Failed: "red" }[status] || "gray";
+		const color = { Running: "blue", Completed: "green", Failed: "red", Warning: "orange" }[status] || "gray";
 		return `
 			<div class="af-progress-track">
 				<div class="af-progress-fill ${color}" style="width: ${progress}%;"></div>
@@ -823,7 +1072,7 @@ ai_factory.Dashboard = class Dashboard {
 	// Current Command
 	// ---------------------------------------------------------------------
 
-	renderCurrentCommand(command, steps) {
+	renderCurrentCommand(command, steps, settings) {
 		const $body = this.$wrapper.find(".af-command-body");
 
 		if (!command) {
@@ -834,6 +1083,14 @@ ai_factory.Dashboard = class Dashboard {
 		const live_step = (steps || []).find((s) => cint(s.is_live)) || (steps || []).find((s) => s.status === "Running");
 		const current_agent = live_step ? ai_factory_display_stage_for_step(live_step.step_name) : "—";
 		const is_running = cint(command.is_running);
+
+		// 15.4.7 — Recalculate Final Result: only offered when this exact
+		// command was failed solely by Workspace Validation and enforcement is
+		// currently off, so it can only ever affect that one narrow case.
+		const can_recalculate =
+			command.status === "Failed" &&
+			command.failed_step === "Workspace Validation" &&
+			!cint((settings || {}).enforce_workspace_validation);
 
 		const meta = [
 			{ label: __("Project"), value: command.project_app || "—" },
@@ -883,6 +1140,11 @@ ai_factory.Dashboard = class Dashboard {
 				<button class="af-btn af-btn-primary af-btn-sm btn-start-development">${__("Start Development Execution")}</button>
 				<button class="af-btn af-btn-ghost af-btn-sm btn-cancel-execution">${__("Cancel Execution")}</button>
 				<button class="af-btn af-btn-ghost af-btn-sm btn-retry-step">${__("Retry Failed Step")}</button>
+				${
+					can_recalculate
+						? `<button class="af-btn af-btn-ghost af-btn-sm btn-recalculate-final-result">${__("Recalculate Final Result")}</button>`
+						: ""
+				}
 			</div>
 		`);
 	}
@@ -907,12 +1169,15 @@ ai_factory.Dashboard = class Dashboard {
 			const duration = ai_factory_format_duration(step && step.duration_seconds);
 			const is_live = !!(step && cint(step.is_live)) || status === "Running";
 			const has_error = !!(step && cint(step.has_error));
+			const has_warning = status === "Warning";
 
 			const state_class =
 				status === "Running" || is_live
 					? "is-running"
 					: status === "Completed"
 					? "is-completed"
+					: has_warning
+					? "is-warning"
 					: status === "Failed"
 					? "is-failed"
 					: "is-waiting";
@@ -925,6 +1190,14 @@ ai_factory.Dashboard = class Dashboard {
 							"sm"
 					  )}</div>`;
 
+			// 15.4.7: a "Warning" step (currently only Workspace Validation with
+			// Enforce Workspace Validation disabled) reads as "Completed With
+			// Warning" on the card — not a bare "Warning" and never "Failed" —
+			// so this group (e.g. the Deployment Agent card, which now also
+			// includes Workspace Synchronization/Validation) never looks like a
+			// blocking failure for a non-blocking one.
+			const badge_label = has_warning ? __("Completed With Warning") : status;
+
 			return `
 				${connector}
 				<div class="af-pipeline-step ${state_class}">
@@ -934,11 +1207,17 @@ ai_factory.Dashboard = class Dashboard {
 						<span class="af-pipeline-step-title">${frappe.utils.escape_html(stage.label)}</span>
 						${is_live ? `<span class="af-live-dot" title="${__("Live")}"></span>` : ""}
 					</div>
-					<div class="af-pipeline-step-badge">${this.renderStatusBadge(status)}</div>
+					<div class="af-pipeline-step-badge">${this.renderStatusBadge(badge_label, has_warning ? "orange" : undefined)}</div>
 					${this.renderProgressBar(progress, status)}
 					<div class="af-pipeline-step-footer">
 						<span>${progress}%</span>
-						<span>${duration}${has_error ? ` · <span style="color: var(--af-danger);">${__("Error")}</span>` : ""}</span>
+						<span>${duration}${
+				has_warning
+					? ` · <span style="color: var(--af-warning);">${__("Warning")}</span>`
+					: has_error
+					? ` · <span style="color: var(--af-danger);">${__("Error")}</span>`
+					: ""
+			}</span>
 					</div>
 					<div class="af-pipeline-step-message" title="${frappe.utils.escape_html(message)}">${frappe.utils.escape_html(message)}</div>
 				</div>
@@ -994,6 +1273,264 @@ ai_factory.Dashboard = class Dashboard {
 		$body.scrollTop($body[0].scrollHeight);
 
 		this.$wrapper.find(".af-terminal-live").toggle(is_live).css("display", is_live ? "flex" : "none");
+	}
+
+	// ---------------------------------------------------------------------
+	// Live Terminal (15.3.5) — independent of "Live Execution Log" above.
+	// Backed by ai_factory.ai_factory.terminal.get_terminal_lines (initial
+	// load / polling catch-up) and the "ai_factory_terminal_output" realtime
+	// event (one event per line — see terminal.py). Max 1000 rendered DOM
+	// lines to bound memory on a long run; the full history is always in
+	// AI Runtime Terminal Log ("View full stored log").
+	// ---------------------------------------------------------------------
+
+	get_persisted_terminal_auto_scroll() {
+		try {
+			const stored = window.localStorage.getItem(AI_FACTORY_TERMINAL_AUTO_SCROLL_STORAGE_KEY);
+			return stored === null ? true : stored === "1";
+		} catch (e) {
+			return true;
+		}
+	}
+
+	persist_terminal_auto_scroll(value) {
+		try {
+			window.localStorage.setItem(AI_FACTORY_TERMINAL_AUTO_SCROLL_STORAGE_KEY, value ? "1" : "0");
+		} catch (e) {
+			// localStorage unavailable — the toggle still works for this page load.
+		}
+	}
+
+	// Meta header (Execution ID / Build Controller / Active Source / Status)
+	// + detecting a new execution_id to (re)load from ai_factory.render(data)'s
+	// existing per-refresh cycle — the actual line content comes from
+	// bind_terminal_realtime()/load_terminal_lines(), not from this payload
+	// (which only carries flattened log_output text, no sequence/source/stream).
+	render_live_terminal_meta(data) {
+		const command = data.command || {};
+		const steps = data.steps || [];
+		const $card = this.$wrapper.find(".af-live-terminal-card");
+		if (!$card.length) return;
+
+		$card.find(".af-live-terminal-execution-id").text(command.name || "—");
+		$card.find(".af-live-terminal-controller").text(command.build_controller || "—");
+
+		const live_step = steps.find((s) => cint(s.is_live));
+		$card.find(".af-live-terminal-active-source").text(live_step ? live_step.step_name : command.status || "—");
+		$card.find(".af-live-terminal-status").text(command.status || "—");
+
+		const finished = AI_FACTORY_TERMINAL_STOPPED_STATUSES.includes(command.status);
+		this.terminal_finished = finished;
+		if (finished) this.stop_terminal_polling();
+
+		if (command.name && command.name !== this.terminal_execution_id) {
+			this.load_terminal_lines(command.name);
+		}
+	}
+
+	bind_terminal_realtime() {
+		frappe.realtime.on("ai_factory_terminal_output", (payload) => {
+			if (!payload || payload.execution_id !== this.terminal_execution_id) return;
+			this.append_terminal_line(payload);
+		});
+
+		// frappe.realtime.socket is a real socket.io-client instance — Frappe
+		// doesn't wrap it, so both the native connect/disconnect events and
+		// the .connected boolean work directly.
+		frappe.realtime.on("disconnect", () => {
+			this.terminal_connected = false;
+			this.update_terminal_connection_badge();
+			this.maybe_start_terminal_polling();
+		});
+		frappe.realtime.on("connect", () => {
+			this.terminal_connected = true;
+			this.update_terminal_connection_badge();
+			this.stop_terminal_polling();
+		});
+		if (frappe.realtime.socket && frappe.realtime.socket.connected === false) {
+			this.terminal_connected = false;
+		}
+		this.update_terminal_connection_badge();
+	}
+
+	update_terminal_connection_badge() {
+		const $badge = this.$wrapper.find(".af-live-terminal-conn");
+		if (!$badge.length) return;
+		if (this.terminal_connected) {
+			$badge.removeClass("af-live-terminal-conn-disconnected").addClass("af-live-terminal-conn-live").text(__("● LIVE"));
+		} else {
+			$badge.removeClass("af-live-terminal-conn-live").addClass("af-live-terminal-conn-disconnected").text(__("● Disconnected"));
+		}
+	}
+
+	// Initial load / execution change — resets local dedup + DOM state, then
+	// loads the latest 200 persisted lines in sequence order (oldest first).
+	load_terminal_lines(execution_id) {
+		this.terminal_execution_id = execution_id;
+		this.terminal_max_sequence = 0;
+		this.terminal_paused = false;
+		this.terminal_pending_while_paused = [];
+		this.$wrapper.find(".af-live-terminal-pause").text(__("Pause"));
+		this.$wrapper.find(".af-live-terminal-body").empty();
+
+		frappe.call({
+			method: "ai_factory.ai_factory.terminal.get_terminal_lines",
+			args: { execution_id, limit: 200 },
+			callback: (r) => {
+				const rows = r.message || [];
+				if (!rows.length) {
+					this.$wrapper.find(".af-live-terminal-body").html(`<div class="af-live-terminal-empty">${__("No output yet.")}</div>`);
+					return;
+				}
+				rows.forEach((row) =>
+					this.append_terminal_line({
+						execution_id,
+						controller_name: row.controller_name,
+						timestamp: row.timestamp,
+						source: row.source,
+						stream: row.stream,
+						line: row.message,
+						sequence: row.sequence,
+					})
+				);
+				this.maybe_start_terminal_polling();
+			},
+		});
+	}
+
+	// The single entry point both realtime delivery and polling catch-up go
+	// through — dedup (sequence > max seen) is always evaluated against the
+	// CURRENT max at render time, not a value captured when a request was
+	// issued, so an in-flight poll response can never re-render a line a
+	// realtime message already delivered while it was in flight.
+	append_terminal_line(payload) {
+		if (!payload || cint(payload.sequence) <= this.terminal_max_sequence) return;
+		this.terminal_max_sequence = cint(payload.sequence);
+
+		if (this.terminal_paused) {
+			this.terminal_pending_while_paused.push(payload);
+			return;
+		}
+		this.render_terminal_line_dom(payload);
+	}
+
+	render_terminal_line_dom(payload) {
+		const $body = this.$wrapper.find(".af-live-terminal-body");
+		if (!$body.length) return;
+		$body.find(".af-live-terminal-empty").remove();
+
+		const stream = payload.stream || "stdout";
+		// moment() parses both the realtime payload's ISO8601 timestamp
+		// (Python isoformat()) and the space-separated format Frappe's own
+		// serialization uses for the polled/initial-load path — a plain
+		// string split would only handle one of the two.
+		const time_label = payload.timestamp && moment(payload.timestamp).isValid() ? moment(payload.timestamp).format("HH:mm:ss") : "";
+		const prefix = stream === "command" ? "$ " : "";
+		const line_html = `
+			<div class="af-live-terminal-line af-live-terminal-line-${frappe.utils.escape_html(stream)}">
+				<span class="af-live-terminal-line-ts">${frappe.utils.escape_html(time_label)}</span>
+				<span class="af-live-terminal-line-source">${frappe.utils.escape_html(payload.source || "")}</span>
+				<span class="af-live-terminal-line-text">${prefix}${frappe.utils.escape_html(payload.line || "")}</span>
+			</div>
+		`;
+		$body.append(line_html);
+
+		while ($body.children().length > AI_FACTORY_TERMINAL_MAX_RENDERED_LINES) {
+			$body.children().first().remove();
+		}
+
+		if (this.terminal_auto_scroll) this.scroll_terminal_to_bottom();
+	}
+
+	scroll_terminal_to_bottom() {
+		const $body = this.$wrapper.find(".af-live-terminal-body");
+		if ($body.length) $body.scrollTop($body[0].scrollHeight);
+	}
+
+	// Pause/Resume only affects what's rendered client-side — the execution
+	// itself is never paused or slowed. Lines that arrive while paused are
+	// buffered (dedup still tracked via terminal_max_sequence) and flushed
+	// into the DOM on Resume.
+	toggle_terminal_pause() {
+		this.terminal_paused = !this.terminal_paused;
+		this.$wrapper.find(".af-live-terminal-pause").text(this.terminal_paused ? __("Resume") : __("Pause"));
+		if (!this.terminal_paused) {
+			const pending = this.terminal_pending_while_paused;
+			this.terminal_pending_while_paused = [];
+			pending.forEach((payload) => this.render_terminal_line_dom(payload));
+		}
+	}
+
+	copy_terminal_visible_logs() {
+		const $body = this.$wrapper.find(".af-live-terminal-body");
+		const text = $body
+			.find(".af-live-terminal-line")
+			.map((_, el) => $(el).text().trim())
+			.get()
+			.join("\n");
+		if (!text) {
+			frappe.show_alert({ message: __("Nothing to copy yet"), indicator: "orange" });
+			return;
+		}
+		navigator.clipboard
+			.writeText(text)
+			.then(() => frappe.show_alert({ message: __("Copied visible logs"), indicator: "green" }))
+			.catch(() => frappe.show_alert({ message: __("Could not copy — clipboard unavailable"), indicator: "red" }));
+	}
+
+	// Clears only the browser panel — never touches AI Runtime Terminal Log.
+	// terminal_max_sequence is left untouched too, so new/polled lines keep
+	// appending correctly after a clear instead of replaying from scratch.
+	clear_terminal_view() {
+		this.$wrapper.find(".af-live-terminal-body").html(`<div class="af-live-terminal-empty">${__("No output yet.")}</div>`);
+	}
+
+	toggle_terminal_expand() {
+		const $card = this.$wrapper.find(".af-live-terminal-card");
+		const expanded = $card.toggleClass("af-live-terminal-expanded").hasClass("af-live-terminal-expanded");
+		this.$wrapper.find(".af-live-terminal-expand").text(expanded ? __("Collapse") : __("Expand"));
+		if (this.terminal_auto_scroll) this.scroll_terminal_to_bottom();
+	}
+
+	// Realtime-unavailable fallback — only runs while disconnected AND the
+	// execution hasn't already reached a terminal status (render_live_terminal_meta
+	// stops it the moment one is reached, and it's never restarted afterward
+	// even if a stray disconnect/connect fires later).
+	maybe_start_terminal_polling() {
+		if (this.terminal_poll_interval || this.terminal_connected || this.terminal_finished || !this.terminal_execution_id) return;
+		this.terminal_poll_interval = setInterval(() => this.poll_terminal_lines(), 4000);
+	}
+
+	stop_terminal_polling() {
+		if (this.terminal_poll_interval) {
+			clearInterval(this.terminal_poll_interval);
+			this.terminal_poll_interval = null;
+		}
+	}
+
+	poll_terminal_lines() {
+		if (this.terminal_poll_in_flight || !this.terminal_execution_id) return;
+		this.terminal_poll_in_flight = true;
+		frappe.call({
+			method: "ai_factory.ai_factory.terminal.get_terminal_lines",
+			args: { execution_id: this.terminal_execution_id, after_sequence: this.terminal_max_sequence },
+			callback: (r) => {
+				(r.message || []).forEach((row) =>
+					this.append_terminal_line({
+						execution_id: this.terminal_execution_id,
+						controller_name: row.controller_name,
+						timestamp: row.timestamp,
+						source: row.source,
+						stream: row.stream,
+						line: row.message,
+						sequence: row.sequence,
+					})
+				);
+			},
+			always: () => {
+				this.terminal_poll_in_flight = false;
+			},
+		});
 	}
 
 	// ---------------------------------------------------------------------
@@ -1111,6 +1648,7 @@ ai_factory.Dashboard = class Dashboard {
 		const stats = [
 			{ label: __("Completed"), value: summary.completed_steps || 0 },
 			{ label: __("Running"), value: summary.running_steps || 0 },
+			{ label: __("Warnings"), value: summary.warning_steps || 0 },
 			{ label: __("Failed"), value: summary.failed_steps || 0 },
 			{ label: __("Total Steps"), value: summary.total_steps || 0 },
 		];
@@ -1227,6 +1765,88 @@ ai_factory.Dashboard = class Dashboard {
 						<th>${__("Role")}</th>
 						<th>${__("Status")}</th>
 						<th>${__("Division")}</th>
+					</tr>
+				</thead>
+				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
+	// 15.4.4 — Work Order Dashboard. This execution's own Work Orders (15.4.0)
+	// only — a status-count summary (reusing the same af-progress-summary-grid/
+	// af-progress-track markup as the sidebar Progress Summary card) plus the
+	// ordered list itself in a plain af-table, same shape as Agent Assignments
+	// above. Nothing interactive, no new Dashboard layout.
+	renderWorkOrderProgress(summary, work_orders) {
+		const $summary = this.$wrapper.find(".af-work-order-summary");
+		const $body = this.$wrapper.find(".af-work-order-body");
+
+		const total = cint(summary && summary.total);
+		if (!total) {
+			$summary.html("");
+			$body.html(`<div class="af-empty-state">${__("No Work Orders for this execution yet")}</div>`);
+			return;
+		}
+
+		const stats = [
+			{ label: __("Total"), value: total },
+			{ label: __("Completed"), value: cint(summary.Completed) },
+			{ label: __("In Progress"), value: cint(summary["In Progress"]) },
+			{ label: __("Blocked"), value: cint(summary.Blocked) },
+			{ label: __("Failed"), value: cint(summary.Failed) },
+		];
+		const completed_pct = Math.round((cint(summary.Completed) / total) * 10000) / 100;
+
+		$summary.html(`
+			<div class="af-progress-summary-grid">
+				${stats
+					.map(
+						(s) => `
+					<div>
+						<div class="af-progress-stat-value">${s.value}</div>
+						<div class="af-progress-stat-label">${s.label}</div>
+					</div>
+				`
+					)
+					.join("")}
+			</div>
+			<div class="af-progress-track" style="margin-top: 12px;">
+				<div class="af-progress-fill green" style="width: ${completed_pct}%;"></div>
+			</div>
+			<div class="af-version-policy text-muted">${completed_pct}% ${__("completed")}</div>
+		`);
+
+		if (!work_orders || !work_orders.length) {
+			$body.html(`<div class="af-empty-state">${__("No Work Orders for this execution yet")}</div>`);
+			return;
+		}
+
+		const rows = work_orders
+			.map(
+				(wo) => `
+					<tr>
+						<td>
+							<div class="af-table-title">${frappe.utils.escape_html(wo.work_order_title || wo.name)}</div>
+							<div class="af-table-sub">${frappe.utils.escape_html(wo.name)}</div>
+						</td>
+						<td>${frappe.utils.escape_html(wo.work_order_type || "—")}</td>
+						<td>${this.renderStatusBadge(wo.status)}</td>
+						<td>${wo.started_at ? frappe.datetime.str_to_user(wo.started_at) : "—"}</td>
+						<td>${wo.completed_at ? frappe.datetime.str_to_user(wo.completed_at) : "—"}</td>
+					</tr>
+				`
+			)
+			.join("");
+
+		$body.html(`
+			<table class="af-table">
+				<thead>
+					<tr>
+						<th>${__("Work Order")}</th>
+						<th>${__("Type")}</th>
+						<th>${__("Status")}</th>
+						<th>${__("Started At")}</th>
+						<th>${__("Completed At")}</th>
 					</tr>
 				</thead>
 				<tbody>${rows}</tbody>
@@ -1622,23 +2242,42 @@ ai_factory.Dashboard = class Dashboard {
 	// Remaining supporting renderers (banners, plan, audit, templates, etc.)
 	// ---------------------------------------------------------------------
 
-	render_error_summary(error_summary) {
+	render_error_summary(error_summary, warning_summary) {
 		const $card = this.$wrapper.find(".af-error-summary-card");
+		const $title = this.$wrapper.find(".af-error-summary-title");
 		const $body = this.$wrapper.find(".af-error-summary-body");
 
-		if (!error_summary) {
-			$card.hide();
+		if (error_summary) {
+			$card.show().removeClass("af-error-summary-card-warning");
+			$title.text(__("Error Summary"));
+			$body.html(`
+				<div class="af-error-row"><strong>${__("Failed Step")}:</strong> ${frappe.utils.escape_html(error_summary.failed_step || "")}</div>
+				<div class="af-error-row"><strong>${__("Cause")}:</strong> ${frappe.utils.escape_html(error_summary.cause || "")}</div>
+				<div class="af-error-row"><strong>${__("Suggested Fix")}:</strong> ${frappe.utils.escape_html(error_summary.suggested_fix || "")}</div>
+				<div class="af-error-row"><strong>${__("Retry Available")}:</strong> ${error_summary.retry_allowed ? __("Yes") : __("No")}</div>
+				${error_summary.retry_count ? `<div class="af-error-row"><strong>${__("Retry Count")}:</strong> ${error_summary.retry_count}</div>` : ""}
+			`);
 			return;
 		}
 
-		$card.show();
-		$body.html(`
-			<div class="af-error-row"><strong>${__("Failed Step")}:</strong> ${frappe.utils.escape_html(error_summary.failed_step || "")}</div>
-			<div class="af-error-row"><strong>${__("Cause")}:</strong> ${frappe.utils.escape_html(error_summary.cause || "")}</div>
-			<div class="af-error-row"><strong>${__("Suggested Fix")}:</strong> ${frappe.utils.escape_html(error_summary.suggested_fix || "")}</div>
-			<div class="af-error-row"><strong>${__("Retry Available")}:</strong> ${error_summary.retry_allowed ? __("Yes") : __("No")}</div>
-			${error_summary.retry_count ? `<div class="af-error-row"><strong>${__("Retry Count")}:</strong> ${error_summary.retry_count}</div>` : ""}
-		`);
+		// 15.4.7 — no blocking failure, but Workspace Validation left a
+		// non-blocking warning (Enforce Workspace Validation disabled): same
+		// card, "Warning Summary" heading instead of "Error Summary".
+		if (warning_summary) {
+			$card.show().addClass("af-error-summary-card-warning");
+			$title.text(__("Warning Summary"));
+			$body.html(`
+				<div class="af-error-row">${frappe.utils.escape_html(
+					__("Workspace Validation failed but did not block build completion.")
+				)}</div>
+				<div class="af-error-row"><strong>${__("Step")}:</strong> ${frappe.utils.escape_html(warning_summary.step || "")}</div>
+				<div class="af-error-row"><strong>${__("Cause")}:</strong> ${frappe.utils.escape_html(warning_summary.cause || "")}</div>
+				<div class="af-error-row"><strong>${__("Recommended Action")}:</strong> ${frappe.utils.escape_html(warning_summary.suggested_fix || "")}</div>
+			`);
+			return;
+		}
+
+		$card.hide().removeClass("af-error-summary-card-warning");
 	}
 
 	render_persisted_audit_report(command) {
@@ -1693,6 +2332,206 @@ ai_factory.Dashboard = class Dashboard {
 		`);
 	}
 
+	// 15.2.0 Roadmap Runner foundation: rolled-up roadmap progress only (see
+	// ai_factory.ai_factory.roadmap.get_roadmap_progress's own docstring for
+	// why it never raises) — Active roadmap, current phase, next/current
+	// build, progress %, and completed/total builds. Purely informational;
+	// never triggers execution. Refreshed on every poll, same as every other
+	// dashboard card.
+	renderRoadmapProgress(progress) {
+		const $body = this.$wrapper.find(".af-roadmap-body");
+		if (!progress) {
+			$body.html(`<div class="af-empty-state">${__("Loading...")}</div>`);
+			return;
+		}
+		if (!progress.roadmap_code) {
+			const message = progress.blocked_reason || __("No active roadmap yet");
+			$body.html(`<div class="af-empty-state">${frappe.utils.escape_html(message)}</div>`);
+			return;
+		}
+
+		const next_build = progress.next_build;
+		// Left unescaped here — every row is escaped exactly once below.
+		const next_build_label = next_build
+			? `${next_build.build_version} — ${next_build.build_title || ""}`
+			: progress.blocked_reason || __("None remaining");
+
+		// 15.2.1 — AI CTO Planning Engine: show the latest plan for the next
+		// build, if one has been generated yet. No plan yet is a normal,
+		// expected state (this build only prepares plans on demand) — shown
+		// as "—", not an error.
+		const plan = progress.latest_plan;
+		const plan_rows = plan
+			? `
+				<div class="af-health-row">
+					<span class="af-health-row-label">${__("Planning Status")}</span>
+					${this.renderStatusBadge(plan.planning_status)}
+				</div>
+				<div class="af-health-row">
+					<span class="af-health-row-label">${__("Approval Required")}</span>
+					<span>${cint(plan.approval_required) ? __("Yes") : __("No")}</span>
+				</div>
+				<div class="af-health-row">
+					<span class="af-health-row-label">${__("Selected Primary Agent")}</span>
+					<span>${frappe.utils.escape_html(plan.primary_agent || "—")}</span>
+				</div>
+			`
+			: `
+				<div class="af-health-row">
+					<span class="af-health-row-label">${__("Planning Status")}</span>
+					<span>${__("No plan generated yet")}</span>
+				</div>
+			`;
+
+		$body.html(`
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Active Roadmap")}</span>
+				<span>${frappe.utils.escape_html(progress.roadmap_name || "—")}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Current Phase")}</span>
+				<span>${frappe.utils.escape_html(progress.active_phase || "—")}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Next Build")}</span>
+				<span>${frappe.utils.escape_html(next_build_label)}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Completed Builds")}</span>
+				<span>${cint(progress.completed_builds)}/${cint(progress.total_builds)}</span>
+			</div>
+			<div class="af-progress-track" style="margin-top: 6px;">
+				<div class="af-progress-fill blue" style="width: ${flt(progress.progress_percent) || 0}%;"></div>
+			</div>
+			<div class="af-version-policy text-muted">${flt(progress.progress_percent) || 0}% ${__("complete")}</div>
+			${plan_rows}
+		`);
+	}
+
+	// 15.2.2 Autonomous Build Controller: rolled-up controller status only
+	// (see get_build_controller_summary's own docstring for why it never
+	// raises) — controller status, current roadmap build, automation mode,
+	// runtime execution status, next build, approval status, last result.
+	// Continue/Approve/Pause actions are shown only when they'd actually do
+	// something for the current controller state, and only to System
+	// Managers (server-side gate is authoritative regardless).
+	renderBuildControllerSummary(summary) {
+		const $body = this.$wrapper.find(".af-build-controller-body");
+		const $actions = this.$wrapper.find(".af-build-controller-actions");
+
+		if (!summary || !summary.controller_code) {
+			$body.html(`<div class="af-empty-state">${__("No build controller yet")}</div>`);
+			$actions.hide();
+			return;
+		}
+
+		const next_build = summary.next_build;
+		const next_build_label = next_build ? `${next_build.build_version} — ${next_build.build_title || ""}` : __("None remaining");
+		const last_result = summary.failure_reason || summary.result_summary;
+
+		$body.html(`
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Controller Status")}</span>
+				${this.renderStatusBadge(summary.controller_status)}
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Current Roadmap Build")}</span>
+				<span>${frappe.utils.escape_html(`${summary.build_version || "—"} ${summary.build_title || ""}`.trim())}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Automation Mode")}</span>
+				<span>${frappe.utils.escape_html(summary.automation_mode || "—")}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Runtime Execution Status")}</span>
+				<span>${frappe.utils.escape_html(summary.runtime_status || "—")}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Next Build")}</span>
+				<span>${frappe.utils.escape_html(next_build_label)}</span>
+			</div>
+			<div class="af-health-row">
+				<span class="af-health-row-label">${__("Approval Status")}</span>
+				<span>${frappe.utils.escape_html(summary.approval_status || "—")}</span>
+			</div>
+			${
+				cint(summary.workspace_update_required)
+					? `<div class="af-health-row">
+						<span class="af-health-row-label">${__("Workspace Sync")}</span>
+						${this.renderStatusBadge(summary.workspace_sync_status || "Not Required")}
+					</div>`
+					: ""
+			}
+			${
+				last_result
+					? `<div class="af-command-message" style="margin-top: 8px;">${frappe.utils.escape_html(last_result)}</div>`
+					: ""
+			}
+		`);
+
+		if (!frappe.user.has_role("System Manager")) {
+			$actions.hide();
+			return;
+		}
+
+		const can_continue = summary.controller_status === "Completed" && summary.automation_mode === "Autonomous";
+		const can_approve = summary.approval_status === "Pending";
+		const can_pause = summary.controller_status === "Running";
+
+		this.$wrapper.find(".btn-continue-next-build").toggle(can_continue);
+		this.$wrapper.find(".btn-approve-controller").toggle(can_approve);
+		this.$wrapper.find(".btn-pause-controller").toggle(can_pause);
+		$actions.toggle(can_continue || can_approve || can_pause);
+		// controller_code doubles as the docname (autoname: field:controller_code).
+		this._latest_build_controller_name = summary.controller_code || this._latest_build_controller_name;
+	}
+
+	// 15.3.4 — Project Health Summary. Rolled-up per-project health only (see
+	// ai_factory.ai_factory.project_health.get_project_health_summary) —
+	// last execution result, open issues count, staleness — never a raw
+	// per-execution listing. Nothing interactive, no new Dashboard layout.
+	renderProjectHealth(projects) {
+		const $body = this.$wrapper.find(".af-project-health-body");
+
+		if (!projects || !projects.length) {
+			$body.html(`<div class="af-empty-state">${__("No registered projects yet")}</div>`);
+			return;
+		}
+
+		const rows = projects
+			.map(
+				(p) => `
+					<tr>
+						<td>${frappe.utils.escape_html(p.app_name || "—")}</td>
+						<td>${frappe.utils.escape_html(p.project_status || "—")}</td>
+						<td>${this.renderStatusBadge(p.health_status)}</td>
+						<td>${p.last_execution_status ? this.renderStatusBadge(p.last_execution_status) : "—"}</td>
+						<td>${p.last_execution_at ? frappe.datetime.str_to_user(p.last_execution_at) : "—"}</td>
+						<td>${frappe.utils.escape_html(String(p.open_issues ?? 0))}</td>
+						<td>${p.is_stale ? __("Yes") : __("No")}</td>
+					</tr>
+				`
+			)
+			.join("");
+
+		$body.html(`
+			<table class="af-table">
+				<thead>
+					<tr>
+						<th>${__("Project")}</th>
+						<th>${__("Status")}</th>
+						<th>${__("Health")}</th>
+						<th>${__("Last Execution")}</th>
+						<th>${__("Last Execution At")}</th>
+						<th>${__("Open Issues")}</th>
+						<th>${__("Stale")}</th>
+					</tr>
+				</thead>
+				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
 	render_claude_disabled_banner(settings) {
 		const $banner = this.$wrapper.find(".ai-claude-disabled-banner");
 		if (settings && !cint(settings.enable_claude_execution)) {
@@ -1705,13 +2544,23 @@ ai_factory.Dashboard = class Dashboard {
 	render_manual_review_banner(command) {
 		const $banner = this.$wrapper.find(".ai-manual-review-banner");
 		const $checklist = this.$wrapper.find(".af-checklist-card");
-		const finished = command && ["Completed", "Failed"].includes(command.status);
+		const finished = command && ["Completed", "Completed With Warnings", "Failed"].includes(command.status);
 		const needs_review = command && cint(command.requires_manual_review) && finished;
 
 		if (needs_review && command.status === "Completed") {
 			$banner
 				.attr("class", "af-banner-success ai-manual-review-banner")
 				.html(`${__("Ready for frontend manual testing")} — ${__("verify the change using the checklist below.")}`)
+				.show();
+			$checklist.addClass("af-highlight");
+		} else if (needs_review && command.status === "Completed With Warnings") {
+			$banner
+				.attr("class", "af-banner-warning ai-manual-review-banner")
+				.html(
+					`${__("Completed with warnings")} — ${__(
+						"Workspace Validation failed but did not block build completion. Verify the change using the checklist below."
+					)}`
+				)
 				.show();
 			$checklist.addClass("af-highlight");
 		} else if (needs_review) {
