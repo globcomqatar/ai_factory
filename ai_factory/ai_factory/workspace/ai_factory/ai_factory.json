@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\":\"hdr-shortcuts\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>AI Factory</b></span>\",\"col\":12}},{\"id\":\"sc-command-center\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Command Center\",\"col\":3}},{\"id\":\"sc-dashboard\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Factory Dashboard\",\"col\":3}},{\"id\":\"sc-settings\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Factory Settings\",\"col\":3}},{\"id\":\"spacer-1\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"hdr-masters\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>Records</b></span>\",\"col\":12}},{\"id\":\"card-command-center\",\"type\":\"card\",\"data\":{\"card_name\":\"Command Center\",\"col\":4}},{\"id\":\"card-roadmap-planning\",\"type\":\"card\",\"data\":{\"card_name\":\"Roadmap & Planning\",\"col\":4}},{\"id\":\"card-runtime\",\"type\":\"card\",\"data\":{\"card_name\":\"Runtime\",\"col\":4}},{\"id\":\"card-agents\",\"type\":\"card\",\"data\":{\"card_name\":\"Agents\",\"col\":4}},{\"id\":\"card-automation\",\"type\":\"card\",\"data\":{\"card_name\":\"Automation\",\"col\":4}},{\"id\":\"card-audit-knowledge\",\"type\":\"card\",\"data\":{\"card_name\":\"Audit / Knowledge\",\"col\":4}}]",
+ "content": "[{\"id\":\"hdr-shortcuts\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>AI Factory</b></span>\",\"col\":12}},{\"id\":\"sc-command-center\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Command Center\",\"col\":3}},{\"id\":\"sc-dashboard\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Factory Dashboard\",\"col\":3}},{\"id\":\"sc-settings\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"AI Factory Settings\",\"col\":3}},{\"id\":\"spacer-1\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"hdr-masters\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>Records</b></span>\",\"col\":12}},{\"id\":\"card-command-center\",\"type\":\"card\",\"data\":{\"card_name\":\"Command Center\",\"col\":4}},{\"id\":\"card-roadmap-planning\",\"type\":\"card\",\"data\":{\"card_name\":\"Roadmap & Planning\",\"col\":4}},{\"id\":\"card-runtime\",\"type\":\"card\",\"data\":{\"card_name\":\"Runtime\",\"col\":4}},{\"id\":\"card-agents\",\"type\":\"card\",\"data\":{\"card_name\":\"Agents\",\"col\":4}},{\"id\":\"card-new-features\",\"type\":\"card\",\"data\":{\"card_name\":\"New Features\",\"col\":4}},{\"id\":\"card-automation\",\"type\":\"card\",\"data\":{\"card_name\":\"Automation\",\"col\":4}},{\"id\":\"card-audit-knowledge\",\"type\":\"card\",\"data\":{\"card_name\":\"Audit / Knowledge\",\"col\":4}}]",
  "creation": "2026-07-09 18:05:42.442479",
  "custom_blocks": [],
  "docstatus": 0,
@@ -301,7 +301,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "New Features",
-   "link_count": 0,
+   "link_count": 9,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -397,7 +397,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-11 00:35:27.349348",
+ "modified": "2026-07-11 11:47:59.158588",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Factory",

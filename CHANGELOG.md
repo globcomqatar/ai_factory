@@ -1,5 +1,385 @@
 # AI Factory Changelog
 
+## 15.5.5 — Orchestrator Dashboard Summary
+
+Roadmap build 15.5.5 (Phase 2.5 — Multi-Agent Orchestrator). Objective: "Show
+orchestrated multi-agent runs on the dashboard." Makes multi-agent runs
+observable without requiring a separate orchestrator UI — the final build in
+Phase 2.5 (15.5.0-15.5.5), it adds no new orchestration behavior, only
+visibility into what 15.5.0-15.5.4 already do.
+
+### Added
+- **`ai_factory.ai_factory.orchestrator.get_orchestrator_dashboard_summary()`**
+  (whitelisted): rolled-up, system-wide count of orchestrated multi-agent
+  runs — every AI Command with at least one active AI Factory Work Order —
+  bucketed into `active_runs` (a Work Order currently In Progress),
+  `completed_runs` (every Work Order Completed), and `queued_runs`
+  (everything else: still waiting to start, or stalled behind a
+  Failed/Cancelled predecessor). Deliberately permission-agnostic
+  (`frappe.db.sql`, not `frappe.get_all`) and rolled-up counts only, same
+  convention as `get_skills_tools_summary`/`get_project_health_summary` —
+  never a raw Work Order or AI Command listing. Never raises — returns
+  `EMPTY_ORCHESTRATOR_DASHBOARD_SUMMARY` (all zeros) on any failure.
+- **`runtime.refresh_dashboard`** — attaches the above as
+  `data["orchestrator_summary"]`, wrapped in the same defensive
+  try/except-to-`None` pattern as `build_controller_summary`.
+- **AI Factory Dashboard** — new "Orchestrated Runs" card, placed directly
+  below the existing Work Order Progress card, showing Total/Active/
+  Queued/Completed stat counts. Reuses the existing
+  `af-progress-summary-grid` stat styling (no new CSS). Renders an empty
+  state ("No orchestrated multi-agent runs yet") when
+  `total_orchestrated_runs` is 0.
+
+### Validation
+- Card renders its empty state when no AI Command has any Work Order yet
+  (`total_orchestrated_runs` is 0).
+- Card renders Total/Active/Queued/Completed counts once at least one AI
+  Command has Work Orders, without needing to open any of them.
+- No existing dashboard card's markup, render call, or CSS class was
+  changed — the new card and its render call are additive only.
+
+### Version
+- AI Factory bumped 15.5.4 -> 15.5.5 (`ai_factory/__init__.py`).
+
+## 15.5.4 — Retry & Recovery
+
+Roadmap build 15.5.4 (Phase 2.5 — Multi-Agent Orchestrator). Objective:
+"Recover an orchestrated multi-Work-Order run from a partial failure without
+restarting everything." Generalizes `runtime.retry_failed_step`'s "retry only
+the failed step, then continue" contract to the orchestrator level: until
+this build, a Failed Work Order was a permanent dead end (`Failed` mapped
+only to itself in `WORK_ORDER_STATUS_TRANSITIONS`), so one failed step in a
+multi-Work-Order chain meant abandoning the whole run.
+
+### Added
+- **`AI Factory Work Order`** — one new field, `retry_count` (Int, default 0,
+  read-only), incremented each time a Work Order is retried after a Failed
+  status.
+- **`ai_factory_work_order.WORK_ORDER_STATUS_TRANSITIONS`** — `Failed` now
+  maps to `{"Failed", "Ready"}` instead of only itself: the one deliberate
+  exception to "terminal means terminal". `Completed`/`Cancelled` still
+  allow no way out at all.
+- **`ai_factory.ai_factory.work_order.retry_work_order(work_order_name)`**
+  (whitelisted): moves a Failed Work Order back to Ready, clearing
+  `failure_reason`/`completed_at` and incrementing `retry_count`. Gated by
+  the same `allow_retry_failed_step` AI Factory Settings flag
+  `runtime.retry_failed_step` already uses, checked here directly so the
+  policy holds even against a direct/manual call. Throws for anything that
+  isn't currently Failed — an already-Completed Work Order can never be
+  retried.
+- **`ai_factory.ai_factory.orchestrator`** —
+  - `get_failed_work_orders(ai_command, work_orders=None)`: every Failed
+    Work Order for one AI Command, in sequence order.
+  - `resume_failed_execution(ai_command)` / whitelisted
+    `resume_orchestrated_execution(ai_command)`: retries every currently-
+    Failed Work Order for ai_command (`retry_work_order`), then advances the
+    orchestration exactly as a normal completion would
+    (`advance_work_order_orchestration` — sequential or parallel, whichever
+    `allow_parallel_work_orders` currently selects). "Resume from the failed
+    Work Order, not from the beginning" falls out of
+    `decide_next_action`/`decide_parallel_work_order_actions`'s existing
+    blocking rule by construction — both only ever consider the earliest
+    non-terminal Work Order(s), so a Completed predecessor is never re-run.
+    Throws if there is no Failed Work Order to resume. The whitelisted
+    entry point additionally checks `allow_retry_failed_step` itself,
+    writing a best-effort `Safety Blocked` audit log entry and re-raising
+    when disabled, and writes one `Orchestrated Execution Resumed` audit
+    log entry naming every Work Order it retried.
+- **`AI Runtime Audit Log`** — two new `event_type` options: `Work Order
+  Retried` and `Orchestrated Execution Resumed`. Appended to the end of the
+  existing options list — no existing value removed or reordered.
+
+### Validation
+- Resuming a two-Work-Order chain where Work Order 1 is Completed and Work
+  Order 2 is Failed: `resume_orchestrated_execution` retries only Work Order
+  2 (Failed -> Ready -> In Progress); Work Order 1 is never re-read past its
+  Completed status, let alone re-run.
+- Calling `resume_orchestrated_execution` again immediately after a
+  successful resume (nothing currently Failed) throws "No Failed Work Order
+  found to resume" rather than retrying or advancing anything a second time
+  — no duplicate side effects.
+- With `allow_retry_failed_step` disabled, `resume_orchestrated_execution`
+  refuses with a friendly error and a `Safety Blocked` audit log entry;
+  `retry_work_order` refuses independently too, so the policy can't be
+  bypassed by calling it directly.
+
+### Version
+- AI Factory bumped 15.5.3 -> 15.5.4 (`ai_factory/__init__.py`).
+
+## 15.5.3 — Parallel Execution Foundation
+
+Roadmap build 15.5.3 (Phase 2.5 — Multi-Agent Orchestrator). Objective:
+"Allow independent Work Orders to run concurrently instead of strictly
+one-at-a-time." 15.5.2 (Sequential Execution) only ever recommended and ran
+one Work Order at a time; this build extends the existing
+`allow_parallel_executions`/`max_parallel_executions` shape (used today for
+concurrent AI Commands) down to Work Orders within a single AI Command, opt-in
+and bounded by its own configurable max.
+
+### Added
+- **`AI Factory Settings`** — two new fields, mirroring
+  `allow_parallel_executions`/`max_parallel_executions` exactly:
+  `allow_parallel_work_orders` (Check, default off) and
+  `max_parallel_work_orders` (Int, default 1, "Only used when
+  allow_parallel_work_orders is enabled."). `runtime.get_settings()` fills in
+  the same safe defaults on first run as the existing execution-level pair.
+- **`ai_factory.ai_factory.orchestrator`** —
+  - `get_parallel_work_order_settings()`: `(allow_parallel_work_orders,
+    max_parallel_work_orders)`, same `cint`/"or 1" convention as
+    `runtime.check_execution_lock`.
+  - `check_work_order_concurrency_lock(ai_command, exclude_work_order=None)`:
+    the actual enforcement primitive — a no-op (always allowed) when the
+    setting is disabled, otherwise blocks starting a Work Order whenever its
+    AI Command already has `max_parallel_work_orders` (or more) Work Orders
+    In Progress.
+  - `decide_parallel_work_order_actions(ai_command, work_orders=None)`: the
+    parallel-aware generalization of `decide_next_action` — recommends up to
+    the currently available concurrency slots at once instead of always
+    exactly one. Two Work Orders that share a `sequence` number were already
+    never blocking each other in `decide_next_action`'s own blocking rule
+    (only a strictly-lower-sequence, non-Completed predecessor blocks); this
+    is what lets that already-independent pair actually be recommended
+    together. Promoting a Draft Work Order to Ready never consumes a slot
+    (it doesn't start anything) — only the "run" actions are capped. When
+    `allow_parallel_work_orders` is disabled, delegates to
+    `decide_next_action` verbatim, so its output is provably identical to
+    before this build.
+  - `advance_parallel_work_orders(ai_command)` / whitelisted
+    `advance_parallel_execution(ai_command)`: same "decide, act, log once"
+    shape as `advance_work_order_chain`/`advance_sequential_execution`
+    (15.5.2), generalized to start more than one eligible Work Order per
+    call. Writes one best-effort `Parallel Execution Advanced` audit log
+    entry whenever it actually advanced something.
+  - `advance_work_order_orchestration(ai_command)`: the dispatcher
+    `work_order.mark_work_order_completed`'s auto-advance now calls instead
+    of `advance_work_order_chain` directly — routes to
+    `advance_parallel_work_orders` when `allow_parallel_work_orders` is
+    enabled, otherwise calls `advance_work_order_chain` exactly as 15.5.2
+    left it.
+- **`ai_factory.ai_factory.work_order`** —
+  - `mark_work_order_running` now calls
+    `check_work_order_concurrency_lock` (`_enforce_work_order_concurrency`)
+    before transitioning status, and throws a friendly error if starting
+    this Work Order would exceed `max_parallel_work_orders` — a real,
+    enforced ceiling, not only a decision-layer recommendation a caller
+    could bypass by calling `mark_work_order_running` directly. A no-op when
+    `allow_parallel_work_orders` is disabled.
+  - `_advance_sequential_chain` renamed to `_advance_work_order_orchestration`
+    and now calls `orchestrator.advance_work_order_orchestration` instead of
+    `advance_work_order_chain` directly — same best-effort, never-raises
+    contract as before.
+- **`AI Runtime Audit Log`** — one new `event_type` option: `Parallel
+  Execution Advanced`. Appended to the end of the existing options list — no
+  existing value removed or reordered.
+
+### Validation
+- With `allow_parallel_work_orders` disabled (the default), every existing
+  15.5.2 behavior is unchanged: `decide_parallel_work_order_actions` and
+  `advance_parallel_work_orders` both delegate straight through to
+  `decide_next_action`/`advance_work_order_chain`, and
+  `mark_work_order_running`'s new concurrency check is a no-op.
+- With `allow_parallel_work_orders` enabled and `max_parallel_work_orders`
+  set to 2: two Work Orders sharing the same `sequence` (both Draft) are
+  both promoted to Ready and both started (In Progress) by a single
+  `advance_parallel_execution` call; a third Work Order at a higher
+  sequence stays blocked until both lower-sequence peers reach Completed.
+  A third same-sequence peer beyond the configured max is promoted to Ready
+  but held there (not started) until one of the two running Work Orders
+  frees a slot. Directly requesting a third concurrent Work Order (a
+  `mark_work_order_running` call) while two are already In Progress is
+  refused with a friendly error instead of silently exceeding the cap.
+- An AI Command with a single Work Order, or no Work Orders at all, is
+  unaffected either way — resolves to `all_completed`/`not_applicable` with
+  an empty `actions` list.
+
+### Version
+- AI Factory bumped 15.5.2 -> 15.5.3 (`ai_factory/__init__.py`).
+
+## 15.5.2 — Sequential Execution
+
+Roadmap build 15.5.2 (Phase 2.5 — Multi-Agent Orchestrator). Objective: "Run
+a chain of dependent Work Orders in order, waiting for each to complete
+before starting the next." 15.5.0/15.5.1 were deliberately read-only —
+this is the first build in the module that actually acts on
+`decide_next_action`'s recommendation instead of only reporting it.
+
+### Added
+- **`ai_factory.ai_factory.orchestrator`** —
+  - `advance_work_order_chain(ai_command)`: acts on `decide_next_action`'s
+    current recommendation for one AI Command. `promote_to_ready` ->
+    `mark_work_order_ready`, then re-decides once more so a Work Order that
+    is now immediately Ready-and-eligible also starts in the same call;
+    `run` -> `mark_work_order_running`. `wait`/`blocked`/`all_completed`/
+    `not_applicable` never mutate anything, same as before this build.
+    Returns the decision dict plus `advanced` (the list of actions actually
+    taken, empty when nothing was eligible).
+  - `advance_sequential_execution(ai_command)` (whitelisted): the explicit
+    entry point — starts the first eligible Work Order in a chain, or
+    re-nudges a stalled one, and writes one best-effort `Sequential
+    Execution Advanced` audit log entry whenever it actually advanced
+    something (never spammed for a no-op call).
+- **`ai_factory.ai_factory.work_order.mark_work_order_completed`** — now
+  calls `advance_work_order_chain` on the completed Work Order's AI Command,
+  best-effort (`_advance_sequential_chain`, never raises). This is what
+  makes a chain of dependent Work Orders run to completion unattended:
+  completing Work Order N automatically promotes/starts Work Order N+1,
+  with no separate call needed. `mark_work_order_failed` is unchanged —
+  `decide_next_action` already refuses to recommend running anything past
+  a non-Completed predecessor, so a failure halts the chain simply by never
+  being advanced past, matching how `retry_failed_step` already requires an
+  explicit follow-up action rather than silently continuing. Resuming an
+  orchestrated chain past its failed Work Order is deferred to 15.5.4
+  (Retry & Recovery).
+- **`AI Runtime Audit Log`** — one new `event_type` option: `Sequential
+  Execution Advanced`. Appended to the end of the existing options list —
+  no existing value removed or reordered.
+
+### Validation
+- A 3+ Work Order chain (sequence 1/2/3, all Draft) starting from
+  `advance_sequential_execution` on the AI Command: Work Order 1 promotes
+  to Ready then starts (In Progress) in that single call; calling
+  `mark_work_order_completed` on it automatically promotes and starts Work
+  Order 2, and completing that automatically starts Work Order 3 — no
+  manual `mark_work_order_ready`/`mark_work_order_running` call needed
+  after the first.
+- Marking Work Order 2 Failed instead of Completed leaves Work Order 3 at
+  its prior status forever — `advance_sequential_execution`/
+  `advance_work_order_chain` both resolve to `blocked` (naming Work Order 2)
+  for as long as it stays Failed, never promoting or starting Work Order 3.
+- An AI Command with a single Work Order, or no Work Orders at all, is
+  unaffected — completing that one Work Order resolves to `all_completed`/
+  `not_applicable` and mutates nothing further, same as before this build.
+- `get_orchestration_decision`, `get_routing_recommendation`, and every
+  existing caller of `mark_work_order_completed`/`mark_work_order_failed`
+  are otherwise unchanged — no regression to the existing read-only
+  decision/routing layer or the single-agent Full Pipeline default.
+
+### Version
+- AI Factory bumped 15.5.1 -> 15.5.2 (`ai_factory/__init__.py`).
+
+## 15.5.1 — Agent Routing
+
+Roadmap build 15.5.1 (Phase 2.5 — Multi-Agent Orchestrator). Objective:
+"Pick the right agent for a given Work Order automatically, generalizing
+select_claude_code_agent_code." select_claude_code_agent_code only ever
+resolves a whole execution's single Builder role by keyword text; this build
+adds a routing function that considers an AI Factory Work Order's own
+work_order_type, the candidate agents' agent_type/division/authority_level,
+and each candidate's current load (open Assigned/Working assignment count),
+for any role_in_execution — while falling back to the existing
+select_claude_code_agent_code behavior whenever a Work Order/role is
+ambiguous, so nothing routed before this build is worse off.
+
+### Added
+- **`ai_factory.ai_factory.orchestrator`** —
+  - `route_agent_for_work_order(work_order_name, role_in_execution="Builder")`:
+    returns the recommended agent_code. Priority order: (1) the
+    "claude_code_agent" admin override, if active — same as
+    `select_claude_code_agent_code`; (2) the existing frontend/report
+    keyword specialization (`assignments.FRONTEND_UI_KEYWORDS`/
+    `REPORT_DASHBOARD_KEYWORDS`) against the Work Order's own
+    title/description, when routing targets Engineering; (3) the
+    least-loaded active agent whose agent_type/division/authority_level
+    match what the Work Order's `work_order_type` (Builder role) or
+    `role_in_execution` (every other role) calls for; (4) falls back to
+    `select_claude_code_agent_code(work_order_title, description)` when none
+    of the above resolves an agent_code — an untyped Work Order, an
+    unrecognized type, or no active agent of the matched agent_type.
+  - `get_routing_recommendation(work_order_name, role_in_execution="Builder")`
+    (whitelisted): the explicit entry point — same shape as
+    `get_orchestration_decision` — returning `agent_code`,
+    `matched_agent_type`, `used_fallback`, and `current_load`, and writing
+    one best-effort `Agent Routing Computed` audit log entry.
+  - `get_agent_current_load(agent_code)`: count of that agent's own
+    non-terminal (Assigned/Working) AI Factory Agent Assignment records —
+    the load-balancing signal. Terminal statuses and Post-Processing
+    (background Knowledge-role bookkeeping) are excluded.
+  - `WORK_ORDER_TYPE_AGENT_TYPE` / `ROLE_AGENT_TYPE` /
+    `AGENT_TYPE_DEFAULT_DIVISION` / `AGENT_TYPE_MIN_AUTHORITY`: the routing
+    tables, seeded to match `agents.DEFAULT_AGENTS`'s org chart exactly (e.g.
+    every Engineering agent's minimum authority is "Level 3 - Code
+    Changes", matching how the 15.1.0 default agents were themselves
+    seeded).
+- **`ai_factory.ai_factory.assignments`** — `_text_matches_keywords` renamed
+  to `text_matches_keywords` (no behavior change) so `orchestrator.py` can
+  reuse it instead of duplicating the same keyword-matching logic.
+  `cto_planning.py`'s existing import and three call sites updated to match.
+- **`AI Runtime Audit Log`** — one new `event_type` option: `Agent Routing
+  Computed`. Appended to the end of the existing options list — no existing
+  value removed or reordered.
+
+### Validation
+- `route_agent_for_work_order` resolves an active agent for a Work Order of
+  each seeded `work_order_type` (feature/bugfix/refactor -> Engineering,
+  review -> QA, deployment -> Operations, documentation -> Knowledge), and
+  for each non-Builder `role_in_execution` (Planner/Reviewer/Tester/
+  Deployer/Knowledge/Coordinator).
+- An untyped Work Order (no `work_order_type`) or one whose active
+  candidate pool is empty falls back to
+  `select_claude_code_agent_code(work_order_title, description)` exactly —
+  no Work Order is ever left without a recommendation that the pre-15.5.1
+  code path wouldn't already have produced.
+- `select_claude_code_agent_code` itself, `assign_default_agents_for_execution`,
+  and every existing caller in `runtime.py` are unchanged — the single-agent
+  Full Pipeline's existing selection path has no regression.
+
+### Version
+- AI Factory bumped 15.5.0 -> 15.5.1 (`ai_factory/__init__.py`).
+
+## 15.5.0 — Orchestrator Foundation
+
+Roadmap build 15.5.0 (Phase 2.5 — Multi-Agent Orchestrator, the first of
+15.5.0-15.5.5). Objective: "Coordinate more than one agent working on the
+same execution." This build adds the read-only decision layer the rest of
+Phase 2.5 (Agent Routing, Sequential Execution, Parallel Execution
+Foundation, Retry & Recovery, Dashboard Summary) will build on — it does not
+itself route agents, start/stop anything, or change how the existing
+single-agent Full Pipeline runs.
+
+### Added
+- **`ai_factory.ai_factory.orchestrator`** (new module) —
+  - `get_execution_orchestration_state(ai_command)`: reads that execution's
+    AI Factory Work Orders (15.4.0+) and AI Factory Agent Assignments
+    (15.1.1+), grouping assignments under their Work Order, plus a
+    status-count rollup. `coordination_applicable` is `False` whenever no
+    Work Orders exist for the execution — today's default, since nothing yet
+    creates Work Orders as part of a standard run.
+  - `decide_next_action(ai_command, work_orders=None)`: a pure function
+    (never mutates a Work Order, Agent Assignment, or AI Command) that
+    recommends what should run next — `not_applicable` (no Work Orders),
+    `wait` (one is already In Progress), `blocked` (an earlier-sequence Work
+    Order hasn't completed), `promote_to_ready` (next Work Order is still
+    Draft), `run` (next Work Order is Ready/Blocked and eligible), or
+    `all_completed`.
+  - `get_orchestration_decision(ai_command)` (whitelisted): the single
+    explicit entry point — composes the state above with the decision and
+    the recommended Work Order's own agent assignments
+    (`agent_code`/`role_in_execution`/`assignment_status`), and writes one
+    best-effort audit log entry recording that a decision was computed.
+    Nothing elsewhere in the codebase calls this — it only runs when invoked
+    by name (console, script, or a future Desk button in 15.5.5).
+- **`AI Runtime Audit Log`** — one new `event_type` option: `Orchestrator
+  Decision Computed`. Appended to the end of the existing options list — no
+  existing value removed or reordered.
+
+### Validation
+- An AI Command with zero Work Orders (every execution today) resolves to
+  `action="not_applicable"` and touches no Work Order, Agent Assignment, or
+  AI Command record — the existing single-agent Full Pipeline is completely
+  unaffected.
+- Nothing in `ai_factory.ai_factory.runtime`, `build_controller.py`,
+  `work_order.py`, or `hooks.py`'s `scheduler_events` imports or calls
+  `orchestrator.py` — it is reachable only by a caller invoking
+  `get_orchestration_decision` explicitly (acceptance criteria: "Orchestrator
+  module exists and is inert unless explicitly invoked" / "Orchestrator
+  invocation is opt-in only").
+- A multi-Work-Order execution with an earlier-sequence Work Order that is
+  not `Completed` recommends `blocked` (naming the blocking Work Order)
+  rather than silently recommending the next one out of order.
+
+### Version
+- AI Factory bumped 15.4.9 -> 15.5.0 (`ai_factory/__init__.py`).
+
 ## 15.4.5 — Work Order Audit Integration
 
 Roadmap build 15.4.5 (Phase 2.4). Work Order lifecycle changes (15.4.0–

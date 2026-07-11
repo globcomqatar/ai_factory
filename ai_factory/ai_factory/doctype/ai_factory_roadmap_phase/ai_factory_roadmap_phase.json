@@ -27,7 +27,14 @@
   "total_builds",
   "completed_builds",
   "column_break_progress",
-  "progress_percent"
+  "progress_percent",
+  "section_certification",
+  "certification_status",
+  "certified_by",
+  "column_break_certification",
+  "certified_at",
+  "certification_notes",
+  "certification_checklist_snapshot"
  ],
  "fields": [
   {
@@ -166,11 +173,56 @@
    "fieldtype": "Percent",
    "label": "Progress Percent",
    "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_certification",
+   "fieldtype": "Section Break",
+   "label": "Certification"
+  },
+  {
+   "default": "Not Certified",
+   "fieldname": "certification_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Certification Status",
+   "options": "Not Certified\nGo\nNo-Go",
+   "reqd": 1
+  },
+  {
+   "fieldname": "certified_by",
+   "fieldtype": "Link",
+   "label": "Certified By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_certification",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "certified_at",
+   "fieldtype": "Datetime",
+   "label": "Certified At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "certification_notes",
+   "fieldtype": "Small Text",
+   "label": "Certification Notes"
+  },
+  {
+   "fieldname": "certification_checklist_snapshot",
+   "fieldtype": "Long Text",
+   "label": "Certification Checklist Snapshot",
+   "read_only": 1,
+   "description": "JSON snapshot of the certification checklist exactly as it stood at certification time — never recomputed after the fact, so a later build finishing doesn't retroactively change what this sign-off certified."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-09 00:00:00.000000",
+ "modified": "2026-07-18 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Factory Roadmap Phase",

@@ -339,6 +339,11 @@ ai_factory.Dashboard = class Dashboard {
 							</div>
 						</div>
 
+						<div class="af-card af-orchestrator-summary-card">
+							<div class="af-card-title">${__("Orchestrated Runs")}</div>
+							<div class="af-orchestrator-summary-body" style="margin-top: 10px;"></div>
+						</div>
+
 						<div class="af-card af-agent-memory-card">
 							<div class="af-card-title">${__("Agent Memory")}</div>
 							<div class="af-table-wrap" style="margin-top: 10px;">
@@ -475,6 +480,16 @@ ai_factory.Dashboard = class Dashboard {
 							<div class="af-card-title">${__("Project Health")}</div>
 							<div class="af-table-wrap" style="margin-top: 10px;">
 								<div class="af-project-health-body"></div>
+							</div>
+						</div>
+
+						<div class="af-card af-workspace-reconciliation-card">
+							<div class="af-card-head">
+								<div class="af-card-title">${__("Phase 2.5 Workspace Reconciliation")}</div>
+								<span class="af-badge af-badge-gray af-workspace-reconciliation-badge">${__("Loading...")}</span>
+							</div>
+							<div class="af-table-wrap" style="margin-top: 10px;">
+								<div class="af-workspace-reconciliation-body"></div>
 							</div>
 						</div>
 
@@ -955,6 +970,7 @@ ai_factory.Dashboard = class Dashboard {
 		this.renderPipeline(data.steps || []);
 		this.renderAgentAssignments(data.agent_assignments || []);
 		this.renderWorkOrderProgress(data.work_order_summary, data.work_orders || []);
+		this.renderOrchestratorSummary(data.orchestrator_summary);
 		this.renderAgentMemory(data.agent_memories || []);
 		this.renderSkillsToolsSummary(data.skills_tools_summary);
 		this.renderAgentPerformance(data.agent_performance_summary);
@@ -971,6 +987,7 @@ ai_factory.Dashboard = class Dashboard {
 		this.renderRoadmapProgress(data.roadmap_progress);
 		this.renderBuildControllerSummary(data.build_controller_summary);
 		this.renderProjectHealth(data.project_health_summary || []);
+		this.renderWorkspaceReconciliation(data.phase_2_5_workspace_reconciliation);
 
 		if (data.validation_items !== undefined) {
 			this.renderValidationChecklist(data.validation_items, data.command);
@@ -1854,6 +1871,45 @@ ai_factory.Dashboard = class Dashboard {
 		`);
 	}
 
+	// 15.5.5 — Orchestrator Dashboard Summary. Rolled-up, system-wide count of
+	// orchestrated multi-agent runs (AI Commands using the Work Order system,
+	// not the single-agent Full Pipeline default) by active/queued/completed —
+	// see ai_factory.ai_factory.orchestrator.get_orchestrator_dashboard_summary.
+	// Deliberately just four stat counts, reusing the same
+	// af-progress-summary-grid stat styling as Work Order Progress above — no
+	// raw Work Order or AI Command listing, no new CSS needed.
+	renderOrchestratorSummary(summary) {
+		const $body = this.$wrapper.find(".af-orchestrator-summary-body");
+		const total = cint(summary && summary.total_orchestrated_runs);
+
+		if (!total) {
+			$body.html(`<div class="af-empty-state">${__("No orchestrated multi-agent runs yet")}</div>`);
+			return;
+		}
+
+		const stats = [
+			{ label: __("Total"), value: total },
+			{ label: __("Active"), value: cint(summary.active_runs) },
+			{ label: __("Queued"), value: cint(summary.queued_runs) },
+			{ label: __("Completed"), value: cint(summary.completed_runs) },
+		];
+
+		$body.html(`
+			<div class="af-progress-summary-grid">
+				${stats
+					.map(
+						(s) => `
+					<div>
+						<div class="af-progress-stat-value">${s.value}</div>
+						<div class="af-progress-stat-label">${s.label}</div>
+					</div>
+				`
+					)
+					.join("")}
+			</div>
+		`);
+	}
+
 	// 15.1.4 — Agent Memory & Runtime Context Foundation. Simple, read-only
 	// display of the latest 5 active memories system-wide (not scoped to the
 	// currently viewed execution — see runtime.refresh_dashboard). Nothing
@@ -2525,6 +2581,63 @@ ai_factory.Dashboard = class Dashboard {
 						<th>${__("Last Execution At")}</th>
 						<th>${__("Open Issues")}</th>
 						<th>${__("Stale")}</th>
+					</tr>
+				</thead>
+				<tbody>${rows}</tbody>
+			</table>
+		`);
+	}
+
+	// 15.5.7 — Workspace Live Reconciliation and Certification: re-verifies
+	// every Phase 2.5 Build Controller's recorded workspace_validation_status
+	// against the Workspace's actual, live contents right now (see
+	// workspace_sync.reconcile_phase_2_5_build_controllers's own docstring)
+	// — read-only, reports discrepancies, never corrects them and never
+	// changes a Build Controller record itself. Purely informational.
+	renderWorkspaceReconciliation(summary) {
+		const $body = this.$wrapper.find(".af-workspace-reconciliation-body");
+		const $badge = this.$wrapper.find(".af-workspace-reconciliation-badge");
+
+		if (!summary || !summary.rows || !summary.rows.length) {
+			$body.html(`<div class="af-empty-state">${__("No Phase 2.5 Build Controllers yet")}</div>`);
+			$badge.attr("class", "af-badge af-badge-gray af-workspace-reconciliation-badge").text(__("No Data"));
+			return;
+		}
+
+		const discrepancy_count = cint(summary.discrepancy_count);
+		$badge
+			.attr("class", `af-badge af-badge-${discrepancy_count ? "red" : "green"} af-workspace-reconciliation-badge`)
+			.text(discrepancy_count ? __("{0} Discrepancy(ies)", [discrepancy_count]) : __("All Reconciled"));
+
+		const rows = summary.rows
+			.map(
+				(row) => `
+					<tr>
+						<td>${frappe.utils.escape_html(`${row.build_version || "—"} ${row.build_title || ""}`.trim())}</td>
+						<td>${frappe.utils.escape_html(row.controller_code || "—")}</td>
+						<td>${this.renderStatusBadge(row.stored_workspace_validation_status || "Not Required")}</td>
+						<td>${row.live_workspace_validation_status ? this.renderStatusBadge(row.live_workspace_validation_status) : "—"}</td>
+						<td>${
+							!row.workspace_update_required
+								? "—"
+								: row.discrepancy
+									? `<span class="af-badge af-badge-red">${__("Discrepancy")}</span>`
+									: `<span class="af-badge af-badge-green">${__("Match")}</span>`
+						}</td>
+					</tr>
+				`
+			)
+			.join("");
+
+		$body.html(`
+			<table class="af-table">
+				<thead>
+					<tr>
+						<th>${__("Build")}</th>
+						<th>${__("Controller")}</th>
+						<th>${__("Stored Status")}</th>
+						<th>${__("Live Status")}</th>
+						<th>${__("Reconciliation")}</th>
 					</tr>
 				</thead>
 				<tbody>${rows}</tbody>

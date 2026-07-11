@@ -58,7 +58,47 @@ AIFactoryWorkOrder.apply_work_order_template
 idempotent — see that method's docstring. seed_default_work_order_types/
 seed_default_work_order_templates seed one default type and one default
 template per type, same idempotent-insert convention as
-ai_factory.ai_factory.prompts.seed_default_prompt_templates."""
+ai_factory.ai_factory.prompts.seed_default_prompt_templates.
+
+Sequential Execution (v15.5.2 / Phase 2.5 extension) makes
+mark_work_order_completed below call
+ai_factory.ai_factory.orchestrator.advance_work_order_chain, best-effort,
+right after recording the Completed status — a lazy import (this module is
+already a dependency of orchestrator.py, so importing it back at module
+load time would be circular) via _advance_work_order_orchestration, which
+never raises: a failure to advance the chain must never fail the completion
+that already succeeded. This is what lets a chain of dependent Work Orders
+"run to completion unattended" once its first Work Order is started — see
+orchestrator.py's own module docstring for the full contract.
+mark_work_order_failed is deliberately unchanged; a Failed Work Order halts
+the chain simply by decide_next_action never recommending anything past a
+non-Completed predecessor.
+
+Parallel Execution Foundation (v15.5.3 / Phase 2.5 extension) makes
+_advance_work_order_orchestration dispatch to either the sequential
+(15.5.2) or parallel (15.5.3) advance, based on the AI Factory Settings
+allow_parallel_work_orders flag — see
+orchestrator.advance_work_order_orchestration. mark_work_order_running also
+gains a real concurrency guard (_enforce_work_order_concurrency, via
+orchestrator.check_work_order_concurrency_lock): a no-op when
+allow_parallel_work_orders is disabled, so sequential mode is unaffected,
+but a hard frappe.throw when enabled and the owning AI Command already has
+max_parallel_work_orders Work Orders In Progress — this is what makes the
+configured max an enforced ceiling rather than only a decision-layer
+recommendation.
+
+Retry & Recovery (v15.5.4 / Phase 2.5 extension) adds retry_work_order — the
+per-Work-Order primitive behind
+ai_factory.ai_factory.orchestrator.resume_orchestrated_execution's
+orchestrator-level resume. Moves a Failed Work Order back to Ready (the one
+deliberate exception WORK_ORDER_STATUS_TRANSITIONS now allows — see
+ai_factory_work_order.py), clearing failure_reason/completed_at and
+incrementing retry_count, so it reads to decide_next_action/
+decide_parallel_work_order_actions exactly like any other freshly-eligible
+Work Order rather than a permanently blocked predecessor. Gated by the same
+allow_retry_failed_step AI Factory Settings flag runtime.retry_failed_step
+already uses — one policy switch for "is automatic retry allowed at all",
+now enforced at both the AI Command step level and the Work Order level."""
 
 import logging
 
@@ -83,6 +123,7 @@ WORK_ORDER_FIELDS = [
 	"description",
 	"result_summary",
 	"failure_reason",
+	"retry_count",
 	"started_at",
 	"completed_at",
 ]
@@ -277,6 +318,39 @@ def get_work_order_agent_assignments(work_order_name):
 	)
 
 
+def _advance_work_order_orchestration(ai_command):
+	"""Best-effort auto-advance of the owning AI Command's Work Order
+	orchestration right after a Work Order completes — sequential (v15.5.2)
+	or parallel (v15.5.3), whichever allow_parallel_work_orders currently
+	selects (see orchestrator.advance_work_order_orchestration). Lazy-imported
+	since orchestrator.py already imports from this module at load time —
+	importing it back at module level here would be circular. Never raises:
+	a failure to advance must never fail the completion that already
+	succeeded, same defensive convention as _log_work_order_audit. A no-op
+	whenever there is nothing eligible to promote/start next."""
+	try:
+		from ai_factory.ai_factory.orchestrator import advance_work_order_orchestration
+
+		advance_work_order_orchestration(ai_command)
+	except Exception:
+		WORK_ORDER_LOGGER.warning("Work Order orchestration auto-advance failed for %s", ai_command, exc_info=True)
+
+
+def _enforce_work_order_concurrency(work_order_name):
+	"""Blocks mark_work_order_running (frappe.throw) when Parallel Execution
+	Foundation (v15.5.3) is enabled and the owning AI Command already has
+	max_parallel_work_orders Work Orders In Progress. Lazy-imported, same
+	circular-import reason as _advance_work_order_orchestration. A no-op —
+	never throws — when allow_parallel_work_orders is disabled, so this
+	adds no new restriction to the existing (sequential) default."""
+	from ai_factory.ai_factory.orchestrator import check_work_order_concurrency_lock
+
+	ai_command = frappe.db.get_value("AI Factory Work Order", work_order_name, "ai_command")
+	allowed, message = check_work_order_concurrency_lock(ai_command, exclude_work_order=work_order_name)
+	if not allowed:
+		frappe.throw(message)
+
+
 def _set_work_order_status(work_order_name, status, extra_fields=None):
 	def _write():
 		work_order = _get_work_order_doc(work_order_name)
@@ -313,8 +387,15 @@ def mark_work_order_running(work_order_name):
 	"""Move a Work Order to In Progress. System Manager only. Throws a
 	friendly error if the Work Order's current status isn't Ready, Blocked,
 	or In Progress itself (see
-	ai_factory_work_order.WORK_ORDER_STATUS_TRANSITIONS)."""
+	ai_factory_work_order.WORK_ORDER_STATUS_TRANSITIONS).
+
+	Parallel Execution Foundation (v15.5.3): also throws if
+	allow_parallel_work_orders is enabled and the owning AI Command already
+	has max_parallel_work_orders Work Orders In Progress
+	(_enforce_work_order_concurrency) — a no-op check when the setting is
+	disabled, so sequential (default) behavior is unaffected."""
 	frappe.only_for("System Manager")
+	_enforce_work_order_concurrency(work_order_name)
 	work_order = _set_work_order_status(work_order_name, "In Progress")
 	return {"name": work_order.name, "status": work_order.status}
 
@@ -332,11 +413,18 @@ def mark_work_order_blocked(work_order_name):
 @frappe.whitelist()
 def mark_work_order_completed(work_order_name, result_summary=None):
 	"""Move a Work Order to Completed — a terminal status, so this Work
-	Order can never change status again afterward. System Manager only."""
+	Order can never change status again afterward. System Manager only.
+
+	Best-effort auto-advances the owning AI Command's Work Order
+	orchestration afterward — see _advance_work_order_orchestration — so
+	the next eligible Work Order(s) are automatically promoted to Ready
+	and/or started without a separate call, sequentially (v15.5.2, default)
+	or in parallel (v15.5.3, when allow_parallel_work_orders is enabled)."""
 	frappe.only_for("System Manager")
 	work_order = _set_work_order_status(
 		work_order_name, "Completed", extra_fields={"result_summary": result_summary} if result_summary else None
 	)
+	_advance_work_order_orchestration(work_order.ai_command)
 	return {"name": work_order.name, "status": work_order.status}
 
 
@@ -349,6 +437,55 @@ def mark_work_order_failed(work_order_name, failure_reason=None):
 		work_order_name, "Failed", extra_fields={"failure_reason": failure_reason} if failure_reason else None
 	)
 	return {"name": work_order.name, "status": work_order.status}
+
+
+@frappe.whitelist()
+def retry_work_order(work_order_name):
+	"""Retry one Failed Work Order — v15.5.4 Retry & Recovery's per-Work-Order
+	primitive. Moves work_order_name from Failed back to Ready (the sole
+	exception WORK_ORDER_STATUS_TRANSITIONS allows out of a terminal status —
+	see ai_factory_work_order.py), clearing failure_reason/completed_at and
+	incrementing retry_count. System Manager only.
+
+	Gated by the same allow_retry_failed_step AI Factory Settings flag
+	runtime.retry_failed_step already uses, checked here directly (not only
+	by ai_factory.ai_factory.orchestrator.resume_orchestrated_execution) so
+	the policy holds even against a direct/manual call — same "enforced
+	regardless of caller" convention _enforce_work_order_concurrency already
+	uses for max_parallel_work_orders.
+
+	Throws if work_order_name isn't currently Failed — retrying anything
+	else is a caller programming error, not an expected runtime condition;
+	an already-Completed Work Order in particular must never be retried."""
+	frappe.only_for("System Manager")
+
+	from ai_factory.ai_factory.runtime import get_settings
+
+	settings = get_settings()
+	if not cint(settings.allow_retry_failed_step):
+		frappe.throw("Retrying failed steps is disabled in AI Factory Settings")
+
+	current_status = frappe.db.get_value("AI Factory Work Order", work_order_name, "status")
+	if current_status is None:
+		frappe.throw(f"No AI Factory Work Order found for '{work_order_name}'.")
+	if current_status != "Failed":
+		frappe.throw(f"{work_order_name} is '{current_status}', not 'Failed' — nothing to retry.")
+
+	def _write():
+		work_order = _get_work_order_doc(work_order_name)
+		work_order.status = "Ready"
+		work_order.failure_reason = ""
+		work_order.completed_at = None
+		work_order.retry_count = cint(work_order.retry_count) + 1
+		work_order.save(ignore_permissions=True)
+		frappe.db.commit()
+		return work_order
+
+	work_order = run_with_deadlock_retry(_write)
+	_log_work_order_audit(
+		work_order, "Work Order Retried", f"{work_order.name}: Failed -> Ready (retry #{work_order.retry_count})"
+	)
+	return {"name": work_order.name, "status": work_order.status, "retry_count": work_order.retry_count}
 
 
 @frappe.whitelist()

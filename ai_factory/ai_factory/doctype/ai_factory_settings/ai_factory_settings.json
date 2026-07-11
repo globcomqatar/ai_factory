@@ -37,10 +37,12 @@
   "git_diff_command",
   "section_runtime_stabilization",
   "allow_parallel_executions",
+  "allow_parallel_work_orders",
   "allow_retry_failed_step",
   "allow_cancel_execution",
   "column_break_runtime_stabilization",
   "max_parallel_executions",
+  "max_parallel_work_orders",
   "default_execution_mode",
   "section_test_templates",
   "smoke_test_command",
@@ -235,6 +237,13 @@
    "label": "Allow Parallel Executions"
   },
   {
+   "default": "0",
+   "description": "Extends parallel execution down to independent Work Orders within one AI Command (v15.5.3), instead of only across different AI Commands.",
+   "fieldname": "allow_parallel_work_orders",
+   "fieldtype": "Check",
+   "label": "Allow Parallel Work Orders"
+  },
+  {
    "default": "1",
    "fieldname": "allow_retry_failed_step",
    "fieldtype": "Check",
@@ -256,6 +265,13 @@
    "fieldname": "max_parallel_executions",
    "fieldtype": "Int",
    "label": "Max Parallel Executions"
+  },
+  {
+   "default": "1",
+   "description": "Only used when allow_parallel_work_orders is enabled.",
+   "fieldname": "max_parallel_work_orders",
+   "fieldtype": "Int",
+   "label": "Max Parallel Work Orders"
   },
   {
    "default": "Development",
@@ -291,7 +307,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-07-08 00:00:00.000000",
+ "modified": "2026-07-16 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Factory Settings",

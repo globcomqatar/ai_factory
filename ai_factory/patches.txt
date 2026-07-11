@@ -20,3 +20,4 @@ ai_factory.patches.v15_3.migrate_project_lifecycle_status
 ai_factory.patches.v15_4.seed_default_work_order_types
 ai_factory.patches.v15_4.seed_default_work_order_templates
 ai_factory.patches.v15_4.refresh_workspace_completion_guidelines
+ai_factory.patches.v15_5.insert_phase_2_5_stabilization_builds

@@ -528,6 +528,10 @@ def get_settings():
 		settings.allow_parallel_executions = 0
 		dirty = True
 
+	if "allow_parallel_work_orders" not in raw:
+		settings.allow_parallel_work_orders = 0
+		dirty = True
+
 	if "allow_retry_failed_step" not in raw:
 		settings.allow_retry_failed_step = 1
 		dirty = True
@@ -538,6 +542,10 @@ def get_settings():
 
 	if "max_parallel_executions" not in raw or not cint(raw.get("max_parallel_executions")):
 		settings.max_parallel_executions = 1
+		dirty = True
+
+	if "max_parallel_work_orders" not in raw or not cint(raw.get("max_parallel_work_orders")):
+		settings.max_parallel_work_orders = 1
 		dirty = True
 
 	if not settings.get("default_execution_mode"):
@@ -4490,6 +4498,32 @@ def refresh_dashboard(ai_command=None):
 	except Exception:
 		data["work_order_summary"] = {"total": 0}
 		data["work_orders"] = []
+
+	# 15.5.5 — Orchestrator Dashboard Summary: rolled-up, system-wide
+	# active/queued/completed orchestrated multi-agent run counts only (see
+	# get_orchestrator_dashboard_summary's own docstring for why it never
+	# raises and never leaks a raw Work Order listing) — not scoped to
+	# target_command, same "system-wide rollup" convention as
+	# skills_tools_summary/project_health_summary above.
+	try:
+		from ai_factory.ai_factory.orchestrator import get_orchestrator_dashboard_summary
+
+		data["orchestrator_summary"] = get_orchestrator_dashboard_summary()
+	except Exception:
+		data["orchestrator_summary"] = None
+
+	# 15.5.7 — Workspace Live Reconciliation and Certification: re-verifies
+	# every Phase 2.5 Build Controller's recorded workspace_validation_status
+	# against the Workspace's actual, live contents (see
+	# workspace_sync.reconcile_phase_2_5_build_controllers's own docstring —
+	# read-only, never writes to a Build Controller record). Purely
+	# informational for the Dashboard card; never raises.
+	try:
+		from ai_factory.ai_factory.workspace_sync import reconcile_phase_2_5_build_controllers
+
+		data["phase_2_5_workspace_reconciliation"] = reconcile_phase_2_5_build_controllers()
+	except Exception:
+		data["phase_2_5_workspace_reconciliation"] = None
 
 	return data
 

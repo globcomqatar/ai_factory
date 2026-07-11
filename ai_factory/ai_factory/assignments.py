@@ -143,7 +143,12 @@ REPORT_DASHBOARD_KEYWORDS = [
 ]
 
 
-def _text_matches_keywords(text, keywords):
+def text_matches_keywords(text, keywords):
+	"""True if any of keywords appears in text (case-insensitive). Public
+	(no leading underscore) since 15.5.1 — ai_factory.ai_factory.orchestrator's
+	route_agent_for_work_order reuses this and FRONTEND_UI_KEYWORDS/
+	REPORT_DASHBOARD_KEYWORDS to apply the same Builder-role specialization
+	to a Work Order's own title/description."""
 	lowered = (text or "").lower()
 	return any(keyword in lowered for keyword in keywords)
 
@@ -169,10 +174,10 @@ def select_claude_code_agent_code(command_title=None, command_message=None):
 
 	text = f"{command_title or ''}\n{command_message or ''}"
 
-	if _text_matches_keywords(text, FRONTEND_UI_KEYWORDS) and get_agent_by_code("frontend_ui_engineer"):
+	if text_matches_keywords(text, FRONTEND_UI_KEYWORDS) and get_agent_by_code("frontend_ui_engineer"):
 		return "frontend_ui_engineer"
 
-	if _text_matches_keywords(text, REPORT_DASHBOARD_KEYWORDS) and get_agent_by_code("report_dashboard_engineer"):
+	if text_matches_keywords(text, REPORT_DASHBOARD_KEYWORDS) and get_agent_by_code("report_dashboard_engineer"):
 		return "report_dashboard_engineer"
 
 	if get_agent_by_code("frappe_backend_engineer"):

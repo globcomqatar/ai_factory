@@ -30,7 +30,7 @@ import frappe
 from frappe.utils import cint, now_datetime
 
 from ai_factory.ai_factory.agents import get_agent_by_code
-from ai_factory.ai_factory.assignments import FRONTEND_UI_KEYWORDS, REPORT_DASHBOARD_KEYWORDS, _text_matches_keywords
+from ai_factory.ai_factory.assignments import FRONTEND_UI_KEYWORDS, REPORT_DASHBOARD_KEYWORDS, text_matches_keywords
 from ai_factory.ai_factory.certification import BLOCKING_STATUSES, CERTIFIED_STATUSES, get_agent_certification_status
 from ai_factory.ai_factory.kpi import get_agent_kpi
 from ai_factory.ai_factory.roadmap import _audit, _resolve_roadmap, _unmet_dependencies, get_next_roadmap_build
@@ -302,9 +302,9 @@ def _primary_candidate_codes(roadmap_build, text):
 		# runtime already uses for live Claude Code agent selection — reused
 		# rather than re-invented, so planning and execution never disagree
 		# about what counts as "frontend/UI" or "report/dashboard" work.
-		if _text_matches_keywords(text, FRONTEND_UI_KEYWORDS):
+		if text_matches_keywords(text, FRONTEND_UI_KEYWORDS):
 			candidates.append("frontend_ui_engineer")
-		if _text_matches_keywords(text, REPORT_DASHBOARD_KEYWORDS):
+		if text_matches_keywords(text, REPORT_DASHBOARD_KEYWORDS):
 			candidates.append("report_dashboard_engineer")
 		candidates.append("frappe_backend_engineer")
 	elif division in DIVISION_DEFAULT_AGENT:
@@ -329,7 +329,7 @@ def _supporting_candidate_codes(roadmap_build, execution_scope, text):
 	if get_agent_by_code("knowledge_engineer") and "knowledge_engineer" not in codes:
 		codes.append("knowledge_engineer")
 
-	if _text_matches_keywords(text, DEPLOYMENT_KEYWORDS) and "deployment_agent" not in codes:
+	if text_matches_keywords(text, DEPLOYMENT_KEYWORDS) and "deployment_agent" not in codes:
 		codes.append("deployment_agent")
 
 	return codes

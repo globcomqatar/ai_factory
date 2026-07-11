@@ -710,3 +710,156 @@ def reconcile_all_project_workspaces():
 			WORKSPACE_SYNC_LOGGER.error(
 				"reconcile_all_project_workspaces: failed for %s: %s", project_app, traceback.format_exc()[:2000]
 			)
+
+
+# ---------------------------------------------------------------------------
+# 15.5.7 — Workspace Live Reconciliation and Certification
+# ---------------------------------------------------------------------------
+#
+# Closes the gap between "the pipeline said Completed" and "a human can
+# actually find and use the feature", for Phase 2.5 specifically. Read-only:
+# reuses list_current_workspace_items/validate_workspace_sync exactly as they
+# already exist above — no new pipeline behavior — and never writes to an
+# AI Factory Build Controller record (finalize_build_controller in
+# build_controller.py remains the only code allowed to do that). A
+# discrepancy here means the Workspace's live contents no longer agree with
+# what the Build Controller recorded at its own finish time (e.g. someone
+# removed a link afterwards, or a check that used to pass no longer does) —
+# it is reported, never auto-corrected.
+
+PHASE_2_5_CODE = "phase_2_5"
+
+# Only these two stored values are ever compared live — "Pending" means the
+# controller hasn't finished its own Workspace Validation step yet, and
+# "Not Required" means it never needed one; neither has anything live to
+# reconcile against yet.
+_RECONCILABLE_STORED_STATUSES = ("Validated", "Failed")
+
+
+def _phase_build_controllers(phase_code):
+	"""Every AI Factory Build Controller belonging to phase_code's Roadmap
+	Builds, oldest build first. Empty list if the phase or its builds don't
+	exist. Read-only."""
+	phase_name = frappe.db.get_value("AI Factory Roadmap Phase", {"phase_code": phase_code, "is_active": 1}, "name")
+	if not phase_name:
+		return []
+
+	build_names = frappe.get_all(
+		"AI Factory Roadmap Build", filters={"phase": phase_name, "is_active": 1}, order_by="sequence asc", pluck="name"
+	)
+	if not build_names:
+		return []
+
+	return frappe.get_all(
+		"AI Factory Build Controller",
+		filters={"roadmap_build": ["in", build_names], "is_active": 1},
+		fields=[
+			"name",
+			"controller_code",
+			"build_version",
+			"build_title",
+			"controller_status",
+			"execution_id",
+			"cto_plan",
+			"workspace_update_required",
+			"workspace_update_status",
+			"workspace_validation_status",
+			"expected_workspace_items",
+		],
+		order_by="creation asc",
+	)
+
+
+def _reconcile_one_controller(controller, default_project_app):
+	"""Re-check one Build Controller's stored workspace_validation_status
+	against the Workspace's actual current contents right now. Never raises;
+	never writes anything to the controller itself — see this section's
+	module-level note above."""
+	row = {
+		"controller_code": controller.controller_code,
+		"build_version": controller.build_version,
+		"build_title": controller.build_title,
+		"controller_status": controller.controller_status,
+		"workspace_update_required": bool(cint(controller.workspace_update_required)),
+		"stored_workspace_validation_status": controller.workspace_validation_status,
+		"live_workspace_validation_status": None,
+		"discrepancy": False,
+		"problems": [],
+	}
+
+	if not cint(controller.workspace_update_required):
+		return row
+
+	stored_status = controller.workspace_validation_status
+	if stored_status not in _RECONCILABLE_STORED_STATUSES:
+		# Still Pending (build not finalized yet), or Not Required — nothing
+		# live to compare against yet, not a discrepancy.
+		return row
+
+	try:
+		expected_items = json_loads(controller.expected_workspace_items or "[]")
+	except Exception:
+		expected_items = []
+		row["problems"].append("Stored expected_workspace_items is not valid JSON")
+
+	project_app = default_project_app
+	if controller.execution_id:
+		command_project_app = frappe.db.get_value("AI Command", controller.execution_id, "project_app")
+		project_app = command_project_app or default_project_app
+
+	try:
+		validation = validate_workspace_sync(project_app, expected_items, cto_plan=controller.cto_plan)
+	except Exception:
+		WORKSPACE_SYNC_LOGGER.error(
+			"_reconcile_one_controller: validate_workspace_sync failed for %s: %s",
+			controller.controller_code,
+			traceback.format_exc()[:2000],
+		)
+		row["problems"].append("Live re-validation failed — see ai_factory_workspace_sync log")
+		return row
+
+	live_status = "Validated" if validation["passed"] else "Failed"
+	row["live_workspace_validation_status"] = live_status
+	row["problems"].extend(validation["problems"])
+	row["discrepancy"] = live_status != stored_status
+	return row
+
+
+@frappe.whitelist()
+def reconcile_phase_2_5_build_controllers():
+	"""Requirement (Build 15.5.7 — Workspace Live Reconciliation and
+	Certification): re-verify every Phase 2.5 Build Controller's
+	workspace_validation_status against the Workspace's actual, live contents
+	right now — not the snapshot each controller stored at its own finish
+	time, which can go stale if the Workspace changes afterwards. Every
+	discrepancy is reported in the returned rows; nothing is auto-corrected,
+	and no Build Controller record is written to by this function.
+
+	Only reuses the existing validate_workspace_sync/list_current_workspace_items
+	helpers already in this module — no new pipeline behavior. Safe to call
+	repeatedly (e.g. from a Dashboard refresh)."""
+	from ai_factory.ai_factory.runtime import create_audit_log, get_settings
+
+	default_project_app = get_settings().target_app_name or "ai_assistant"
+
+	controllers = _phase_build_controllers(PHASE_2_5_CODE)
+	rows = [_reconcile_one_controller(controller, default_project_app) for controller in controllers]
+
+	discrepancies = [r for r in rows if r["discrepancy"]]
+	summary = {
+		"phase_code": PHASE_2_5_CODE,
+		"total_controllers": len(rows),
+		"checked_count": sum(1 for r in rows if r["live_workspace_validation_status"] is not None),
+		"discrepancy_count": len(discrepancies),
+		"rows": rows,
+	}
+
+	create_audit_log(
+		None,
+		"Workspace Reconciliation Completed",
+		f"Phase 2.5 live reconciliation: {summary['discrepancy_count']} discrepancy(ies) across "
+		f"{summary['checked_count']}/{summary['total_controllers']} checked Build Controller(s)",
+		event_details=json_dumps(discrepancies)[:4000],
+	)
+
+	return summary

@@ -19,6 +19,7 @@
   "column_break_details",
   "result_summary",
   "failure_reason",
+  "retry_count",
   "section_timing",
   "started_at",
   "column_break_timing",
@@ -115,6 +116,14 @@
    "label": "Failure Reason"
   },
   {
+   "default": "0",
+   "description": "Incremented each time this Work Order is retried after a Failed status — see ai_factory.ai_factory.work_order.retry_work_order (v15.5.4 Retry & Recovery).",
+   "fieldname": "retry_count",
+   "fieldtype": "Int",
+   "label": "Retry Count",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_timing",
    "fieldtype": "Section Break",
    "label": "Timing"
@@ -144,7 +153,7 @@
    "link_fieldname": "work_order"
   }
  ],
- "modified": "2026-07-12 00:00:00.000000",
+ "modified": "2026-07-17 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AI Factory",
  "name": "AI Factory Work Order",

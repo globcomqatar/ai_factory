@@ -928,7 +928,7 @@ PHASE_SEED = [
 			"execution foundation, retry & recovery, and dashboard summary."
 		),
 		"start_version": "15.5.0",
-		"end_version": "15.5.5",
+		"end_version": "15.5.10",
 		"depends_on_phase": "phase_2_4",
 		"default_automation_mode": "Manual",
 		"sequence": 6,
@@ -1035,6 +1035,172 @@ PHASE_SEED = [
 				"dependency_versions": "15.5.4",
 				"sequence": 33,
 			},
+			{
+				"build_version": "15.5.6",
+				"build_code": "build_15_5_6",
+				"build_title": "Release Baseline and Repository Integrity",
+				"status": "Pending",
+				"objective": _p(
+					"Establish 15.5.5 as a verified, integrity-checked release baseline before any "
+					"further Phase 2.5 stabilization work builds on top of it."
+				),
+				"description": _p(
+					"Planned scope: a baseline verification pass confirming the repository state "
+					"matches what 15.5.5's Build Controller actually shipped, with no untracked drift."
+				),
+				"business_value": _p(
+					"Gives every subsequent stabilization build (15.5.7-15.5.10) a confirmed-clean "
+					"starting point instead of assuming the orchestrator's last reported state is "
+					"accurate."
+				),
+				"approval_policy": "CEO Approval Required",
+				"default_division": "Operations Division",
+				"primary_agent": "deployment_agent",
+				"estimated_complexity": "High",
+				"acceptance_criteria": _ul([
+					"Repository state at 15.5.5 is verified against the Build Controller's recorded result",
+					"Any drift between recorded and actual state is reported, never silently reconciled",
+				]),
+				"validation_checklist": _ul([
+					"Baseline verification runs without modifying any existing build's status",
+					"No change to the Build Controller's existing execution logic",
+				]),
+				"dependency_versions": "15.5.5",
+				"sequence": 34,
+			},
+			{
+				"build_version": "15.5.7",
+				"build_code": "build_15_5_7",
+				"build_title": "Workspace Live Reconciliation and Certification",
+				"status": "Pending",
+				"objective": _p(
+					"Confirm every Phase 2.5 feature is genuinely reachable from the live Workspace, "
+					"not just reported Completed by its Build Controller."
+				),
+				"description": _p(
+					"Planned scope: a reconciliation pass cross-checking workspace_update_required/"
+					"workspace_validation_status on every Phase 2.5 Build Controller against the actual "
+					"current Workspace contents."
+				),
+				"business_value": _p(
+					"Closes any gap between 'the pipeline said Completed' and 'a human can actually find "
+					"and use the feature', before Phase 2.5 is called done."
+				),
+				"approval_policy": "System Manager Approval Required",
+				"default_division": "Engineering Division",
+				"primary_agent": "frappe_backend_engineer",
+				"supporting_agents": "review_test_agent",
+				"estimated_complexity": "Medium",
+				"acceptance_criteria": _ul([
+					"Every Phase 2.5 build's workspace_validation_status is re-verified against live "
+					"Workspace contents",
+					"Discrepancies are reported, never auto-corrected",
+				]),
+				"validation_checklist": _ul([
+					"Reconciliation reads only existing workspace_sync helpers, no new pipeline behavior",
+					"No existing Build Controller record is modified by this check",
+				]),
+				"dependency_versions": "15.5.6",
+				"sequence": 35,
+			},
+			{
+				"build_version": "15.5.8",
+				"build_code": "build_15_5_8",
+				"build_title": "Orchestrator Automated Test Foundation",
+				"status": "Pending",
+				"objective": _p(
+					"Give the Phase 2.5 Orchestrator/Build Controller pipeline an automated regression "
+					"test suite instead of relying on manual validation checklists alone."
+				),
+				"description": _p(
+					"Planned scope: a test foundation covering agent routing, sequential/parallel "
+					"execution, and retry & recovery against known-good fixtures."
+				),
+				"business_value": _p(
+					"Protects the now-Completed Phase 2.5 functionality from silent regressions as later "
+					"phases build on top of it."
+				),
+				"approval_policy": "CEO Approval Required",
+				"default_division": "QA Division",
+				"primary_agent": "review_test_agent",
+				"estimated_complexity": "High",
+				"acceptance_criteria": _ul([
+					"Automated tests exist for agent routing, sequential execution, parallel execution, "
+					"and retry & recovery",
+					"Test suite runs without executing real Claude Code against a live project",
+				]),
+				"validation_checklist": _ul([
+					"Test suite passes against the current Phase 2.5 implementation",
+					"No change to Orchestrator/Build Controller runtime behavior",
+				]),
+				"dependency_versions": "15.5.7",
+				"sequence": 36,
+			},
+			{
+				"build_version": "15.5.9",
+				"build_code": "build_15_5_9",
+				"build_title": "API Authorization and Security Review",
+				"status": "Pending",
+				"objective": _p(
+					"Review every whitelisted method the Orchestrator/Build Controller pipeline added "
+					"in Phase 2.5 for correct System Manager gating and permission checks."
+				),
+				"description": _p(
+					"Planned scope: a security review pass over frappe.whitelist() endpoints introduced "
+					"in 15.5.0-15.5.5, following the same review approach planned for Phase 2.6's "
+					"Security Review build."
+				),
+				"business_value": _p(
+					"Confirms Phase 2.5's automation surface can't be triggered or escalated by a user "
+					"without the right role, before Autonomous mode sees wider use."
+				),
+				"approval_policy": "System Manager Approval Required",
+				"default_division": "QA Division",
+				"primary_agent": "review_test_agent",
+				"estimated_complexity": "High",
+				"acceptance_criteria": _ul([
+					"Every Phase 2.5 whitelisted method's permission gating is reviewed and confirmed correct",
+					"Any finding is reported, never silently patched by this build",
+				]),
+				"validation_checklist": _ul([
+					"Review covers every frappe.whitelist() entry point added in 15.5.0-15.5.5",
+					"No change to existing authorization logic itself",
+				]),
+				"dependency_versions": "15.5.8",
+				"sequence": 37,
+			},
+			{
+				"build_version": "15.5.10",
+				"build_code": "build_15_5_10",
+				"build_title": "Phase 2.5 Operational Certification",
+				"status": "Pending",
+				"objective": _p(
+					"Formally certify Phase 2.5 (Multi-Agent Orchestrator) as operationally stable and "
+					"ready, before Phase 2.6 begins."
+				),
+				"description": _p(
+					"Planned scope: a closing readiness checklist covering 15.5.0-15.5.9, modeled on the "
+					"existing Phase 2 Final Readiness Review pattern."
+				),
+				"business_value": _p(
+					"Gives the CEO an explicit, auditable go/no-go for Phase 2.5 instead of an implied "
+					"'it's done because the last build finished'."
+				),
+				"approval_policy": "CEO Approval Required",
+				"default_division": "QA Division",
+				"primary_agent": "review_test_agent",
+				"estimated_complexity": "High",
+				"acceptance_criteria": _ul([
+					"Certification checklist covers every 15.5.0-15.5.9 deliverable",
+					"Sign-off is an explicit recorded action, not implied by silence",
+				]),
+				"validation_checklist": _ul([
+					"Checklist reflects the true completion state of 15.5.6-15.5.9",
+					"Sign-off recorded in the audit trail",
+				]),
+				"dependency_versions": "15.5.9",
+				"sequence": 38,
+			},
 		],
 	},
 	{
@@ -1067,8 +1233,8 @@ PHASE_SEED = [
 				"estimated_complexity": "High",
 				"acceptance_criteria": _ul(["Review DocType exists and links to an AI Command/Work Order", "No change to the existing Test Runner step"]),
 				"validation_checklist": _ul(["bench migrate succeeds", "Reviews creatable independently of test execution"]),
-				"dependency_versions": "15.5.5",
-				"sequence": 34,
+				"dependency_versions": "15.5.10",
+				"sequence": 39,
 			},
 			{
 				"build_version": "15.6.1",
@@ -1085,7 +1251,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Review Rule DocType exists", "A Review can reference one or more Rules"]),
 				"validation_checklist": _ul(["Rule set is versionable without breaking existing reviews", "Default rule set seeded idempotently"]),
 				"dependency_versions": "15.6.0",
-				"sequence": 35,
+				"sequence": 40,
 			},
 			{
 				"build_version": "15.6.2",
@@ -1102,7 +1268,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Frappe-specific rule pack seeded", "Violations are reported, never silently auto-fixed"]),
 				"validation_checklist": _ul(["Rule pack flags at least one known anti-pattern in a test fixture", "No false positive on this app's own existing code"]),
 				"dependency_versions": "15.6.1",
-				"sequence": 36,
+				"sequence": 41,
 			},
 			{
 				"build_version": "15.6.3",
@@ -1119,7 +1285,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Security rule pack seeded", "A flagged security issue blocks Auto approval_policy builds"]),
 				"validation_checklist": _ul(["Rule pack flags at least one known vulnerable pattern in a test fixture", "Findings are never silently suppressed"]),
 				"dependency_versions": "15.6.2",
-				"sequence": 37,
+				"sequence": 42,
 			},
 			{
 				"build_version": "15.6.4",
@@ -1136,7 +1302,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Frontend rule pack seeded", "Complements rather than duplicates the existing Frontend Validation Checklist"]),
 				"validation_checklist": _ul(["Rule pack flags a missing escape_html usage in a test fixture", "No conflict with the existing AI Frontend Validation Item flow"]),
 				"dependency_versions": "15.6.3",
-				"sequence": 38,
+				"sequence": 43,
 			},
 			{
 				"build_version": "15.6.5",
@@ -1153,7 +1319,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Review result status drives a clear next action", "Feeds the Phase 2.7 Approval Center without requiring rework there"]),
 				"validation_checklist": _ul(["Every review terminates in a defined result state", "No review left permanently 'in progress'"]),
 				"dependency_versions": "15.6.4",
-				"sequence": 39,
+				"sequence": 44,
 			},
 		],
 	},
@@ -1188,7 +1354,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Approval Request DocType exists", "Existing requires_manual_review-style gates can route through it"]),
 				"validation_checklist": _ul(["bench migrate succeeds", "No existing approval gate silently bypassed during the transition"]),
 				"dependency_versions": "15.6.5",
-				"sequence": 40,
+				"sequence": 45,
 			},
 			{
 				"build_version": "15.7.1",
@@ -1205,7 +1371,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Policy engine resolves the correct approver type for a given approval_policy value", "Auto-approval never applies to a Critical-complexity item without an explicit rule allowing it"]),
 				"validation_checklist": _ul(["Each approval_policy value routes correctly in a test case", "No policy silently defaults to Auto"]),
 				"dependency_versions": "15.7.0",
-				"sequence": 41,
+				"sequence": 46,
 			},
 			{
 				"build_version": "15.7.2",
@@ -1222,7 +1388,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Risk scoring produces a consistent tier for a given change", "High/Blocked risk always requires at least System Manager approval"]),
 				"validation_checklist": _ul(["Risk tiers tested against representative examples", "No High/Blocked risk item reaches Auto approval"]),
 				"dependency_versions": "15.7.1",
-				"sequence": 42,
+				"sequence": 47,
 			},
 			{
 				"build_version": "15.7.3",
@@ -1239,7 +1405,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Approve/Reject actions exist and are permission-gated", "Every action is recorded with actor and timestamp"]),
 				"validation_checklist": _ul(["Approve/Reject buttons work end-to-end from a real record", "Rejected items never proceed to execution"]),
 				"dependency_versions": "15.7.2",
-				"sequence": 43,
+				"sequence": 48,
 			},
 			{
 				"build_version": "15.7.4",
@@ -1256,7 +1422,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["New event_type values added without removing existing ones", "Every approve/reject action produces exactly one audit entry"]),
 				"validation_checklist": _ul(["Audit entries appear for approve/reject/escalate", "Existing audit dedup window still applies"]),
 				"dependency_versions": "15.7.3",
-				"sequence": 44,
+				"sequence": 49,
 			},
 		],
 	},
@@ -1291,7 +1457,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Structured git status/diff parser exists", "No change to existing git_status_command/git_diff_command settings"]),
 				"validation_checklist": _ul(["Parser tested against a real git repo's status/diff output", "Falls back gracefully when git is unavailable"]),
 				"dependency_versions": "15.7.4",
-				"sequence": 45,
+				"sequence": 50,
 			},
 			{
 				"build_version": "15.8.1",
@@ -1308,7 +1474,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Change summary derived from structured git status/diff, not free text", "No existing files_changed/git_diff_summary field removed"]),
 				"validation_checklist": _ul(["Summary matches actual git status for a test run", "Dashboard card renders without error when there are no changes"]),
 				"dependency_versions": "15.8.0",
-				"sequence": 46,
+				"sequence": 51,
 			},
 			{
 				"build_version": "15.8.2",
@@ -1325,7 +1491,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Commit engine never pushes and never runs on main/master without an explicit override", "A commit only happens after Review + Approval have both passed"]),
 				"validation_checklist": _ul(["Blocked-command safety list (git push --force, etc.) still applies unchanged", "Dry-run mode proven safe before any real commit is allowed"]),
 				"dependency_versions": "15.8.1",
-				"sequence": 47,
+				"sequence": 52,
 			},
 			{
 				"build_version": "15.8.3",
@@ -1342,7 +1508,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Branch naming convention is deterministic and collision-free", "Never commits directly to main/master by default"]),
 				"validation_checklist": _ul(["Branch created/reused correctly across repeated runs of the same build", "No orphaned branches left behind on failure"]),
 				"dependency_versions": "15.8.2",
-				"sequence": 48,
+				"sequence": 53,
 			},
 			{
 				"build_version": "15.8.4",
@@ -1359,7 +1525,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Tag format matches the existing release_family/version_policy convention", "Tagging only happens after MVP acceptance, never automatically"]),
 				"validation_checklist": _ul(["Tag created matches ai_factory.__version__ for a test release", "No tag created for an unaccepted/failed build"]),
 				"dependency_versions": "15.8.3",
-				"sequence": 49,
+				"sequence": 54,
 			},
 		],
 	},
@@ -1395,7 +1561,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Knowledge Entry DocType exists", "Existing Agent Memory records remain readable and unaffected"]),
 				"validation_checklist": _ul(["bench migrate succeeds", "Knowledge entries queryable by project/agent/topic"]),
 				"dependency_versions": "15.8.4",
-				"sequence": 50,
+				"sequence": 55,
 			},
 			{
 				"build_version": "15.9.1",
@@ -1412,7 +1578,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Knowledge capture never blocks or fails an execution (same never-raise convention as audit logging)", "Captured entries are traceable back to their source execution"]),
 				"validation_checklist": _ul(["Capture verified against a real completed execution", "Failure of capture does not fail the execution itself"]),
 				"dependency_versions": "15.9.0",
-				"sequence": 51,
+				"sequence": 56,
 			},
 			{
 				"build_version": "15.9.2",
@@ -1429,7 +1595,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Patterns are a curated, explicitly-promoted subset of Knowledge Entries, not automatic", "Prompt compiler can optionally reference relevant patterns"]),
 				"validation_checklist": _ul(["Promotion to pattern status requires an explicit action", "No pattern silently injected into a prompt without being surfaced to the reviewer"]),
 				"dependency_versions": "15.9.1",
-				"sequence": 52,
+				"sequence": 57,
 			},
 			{
 				"build_version": "15.9.3",
@@ -1446,7 +1612,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Composes existing summary helpers rather than duplicating their logic", "No existing dashboard/Command Center page removed or redesigned"]),
 				"validation_checklist": _ul(["Renders correctly with a mix of empty and populated summaries", "No new backend field required from any earlier build to render"]),
 				"dependency_versions": "15.9.2",
-				"sequence": 53,
+				"sequence": 58,
 			},
 			{
 				"build_version": "15.9.4",
@@ -1463,7 +1629,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Report generation reads only existing summary data, no new tracking fields required", "Report is human-readable, not just a raw JSON dump"]),
 				"validation_checklist": _ul(["Report generated successfully for the current roadmap state", "Report content matches the underlying summary data exactly"]),
 				"dependency_versions": "15.9.3",
-				"sequence": 54,
+				"sequence": 59,
 			},
 			{
 				"build_version": "15.9.5",
@@ -1480,7 +1646,7 @@ PHASE_SEED = [
 				"acceptance_criteria": _ul(["Checklist covers every Phase 2.1-2.9 deliverable", "Sign-off is an explicit recorded action, not implied by silence"]),
 				"validation_checklist": _ul(["Checklist reflects the true completion state of every Phase 2 sub-phase", "Sign-off recorded in the audit trail"]),
 				"dependency_versions": "15.9.4",
-				"sequence": 55,
+				"sequence": 60,
 			},
 		],
 	},
@@ -1637,6 +1803,85 @@ def get_remaining_roadmap_builds(roadmap_code=None, limit=10):
 
 
 # ---------------------------------------------------------------------------
+# Phase Certification (v15.5.10 / Phase 2.5 Operational Certification)
+#
+# A closing readiness checklist + explicit Go/No-Go sign-off for a phase,
+# modeled on the MVP readiness checklist (runtime._compute_mvp_readiness /
+# check_mvp_readiness): _compute_phase_certification_checklist is a static,
+# read-only, side-effect-free query of the *actually recorded* status of
+# every other build in the phase — never an assumption that "the last build
+# finished" means everything before it did too. certify_phase_completion is
+# the one explicit, auditable action that records a decision; nothing marks
+# a phase certified as a side effect of a build merely completing, so
+# sign-off is never implied by silence.
+# ---------------------------------------------------------------------------
+
+
+def _get_phase_doc(phase_code, roadmap_code=None):
+	roadmap = _resolve_roadmap(roadmap_code)
+	filters = {"phase_code": phase_code, "is_active": 1}
+	if roadmap:
+		filters["roadmap"] = roadmap.name
+
+	matches = frappe.get_all(
+		"AI Factory Roadmap Phase", filters=filters, fields=["name"], order_by="creation desc", limit=1
+	)
+	if not matches:
+		frappe.throw(f"No active Roadmap Phase found for phase_code={phase_code}")
+	return frappe.get_doc("AI Factory Roadmap Phase", matches[0].name)
+
+
+def _compute_phase_certification_checklist(phase_code, exclude_build_code=None, roadmap_code=None):
+	"""Checklist covering every active build in phase_code except
+	exclude_build_code (the certification build itself — always excluded by
+	callers, since it's never Completed while it's the one running this
+	check). Reads AI Factory Roadmap Build.status directly rather than
+	trusting any cached rollup, so the result always reflects the true
+	completion state at the moment it's computed."""
+	phase = _get_phase_doc(phase_code, roadmap_code)
+
+	builds = frappe.get_all(
+		"AI Factory Roadmap Build",
+		filters={"phase": phase.name, "is_active": 1},
+		fields=BUILD_FIELDS,
+		order_by="sequence asc, creation asc",
+	)
+
+	checklist = [
+		{
+			"build_version": build.build_version,
+			"build_code": build.build_code,
+			"build_title": build.build_title,
+			"status": build.status,
+			"ok": build.status == "Completed",
+			"completed_at": build.completed_at,
+		}
+		for build in builds
+		if build.build_code != exclude_build_code
+	]
+
+	completed_builds = sum(1 for item in checklist if item["ok"])
+
+	return {
+		"phase_code": phase.phase_code,
+		"phase_title": phase.phase_title,
+		"checklist": checklist,
+		"total_builds": len(checklist),
+		"completed_builds": completed_builds,
+		"all_complete": bool(checklist) and completed_builds == len(checklist),
+	}
+
+
+@frappe.whitelist()
+def get_phase_certification_checklist(phase_code, exclude_build_code=None, roadmap_code=None):
+	"""Preview a phase's certification checklist without recording anything —
+	same never-raises-a-decision, side-effect-free convention as
+	runtime.check_mvp_readiness. Safe to call repeatedly (e.g. from a
+	dashboard) while builds are still in progress."""
+	return _compute_phase_certification_checklist(phase_code, exclude_build_code=exclude_build_code, roadmap_code=roadmap_code)
+
+
+# ---------------------------------------------------------------------------
 # Status-changing helpers — System Manager only
 # ---------------------------------------------------------------------------
 
@@ -1756,6 +2001,57 @@ def mark_roadmap_build_failed(build_version, execution_id=None, reason=None, roa
 
 
 @frappe.whitelist()
+def certify_phase_completion(phase_code, decision, exclude_build_code=None, notes=None, roadmap_code=None):
+	"""Record an explicit Go/No-Go certification decision for a phase. System
+	Manager only — mirrors approve_cto_plan/reject_cto_plan's "record a human
+	decision, never imply one" convention.
+
+	Always recomputes the checklist fresh (never trusts a stale prior
+	snapshot) and refuses to certify "Go" if any other build in the phase
+	isn't actually Completed yet, so a certification can never misrepresent
+	the state it claims to certify — "No-Go" is always available to record
+	the true, current state instead of silently skipping certification."""
+	frappe.only_for("System Manager")
+
+	if decision not in ("Go", "No-Go"):
+		frappe.throw('decision must be "Go" or "No-Go".')
+
+	result = _compute_phase_certification_checklist(phase_code, exclude_build_code=exclude_build_code, roadmap_code=roadmap_code)
+
+	if decision == "Go" and not result["all_complete"]:
+		incomplete = ", ".join(item["build_version"] for item in result["checklist"] if not item["ok"])
+		frappe.throw(f'Cannot certify "Go" — the following builds are not yet Completed: {incomplete}.')
+
+	snapshot = frappe.as_json(result)
+
+	def _write():
+		phase = _get_phase_doc(phase_code, roadmap_code)
+		phase.certification_status = decision
+		phase.certified_by = frappe.session.user
+		phase.certified_at = now_datetime()
+		phase.certification_notes = notes
+		phase.certification_checklist_snapshot = snapshot
+		phase.save(ignore_permissions=True)
+		frappe.db.commit()
+		return phase
+
+	phase = run_with_deadlock_retry(_write)
+	_audit(
+		"Phase Certification Recorded",
+		f"{phase.phase_title} certified {decision} by {frappe.session.user} "
+		f"({result['completed_builds']}/{result['total_builds']} builds Completed)",
+		details=snapshot,
+	)
+	return {
+		"phase_code": phase.phase_code,
+		"certification_status": phase.certification_status,
+		"certified_by": phase.certified_by,
+		"certified_at": phase.certified_at,
+		"checklist": result["checklist"],
+	}
+
+
+@frappe.whitelist()
 def refresh_roadmap_progress(roadmap_code=None):
 	"""Recompute total/completed phase and build counts, progress_percent,
 	active_phase, and active_build on the roadmap (and each phase's own
@@ -1778,14 +2074,25 @@ def refresh_roadmap_progress(roadmap_code=None):
 	builds = frappe.get_all(
 		"AI Factory Roadmap Build",
 		filters={"roadmap": roadmap.name, "is_active": 1},
-		fields=["name", "phase", "status"],
+		fields=["name", "phase", "status", "build_version", "sequence"],
 	)
 
 	total_phases = len(phases)
 	completed_phases = len([p for p in phases if p.status == "Completed"])
 	total_builds = len(builds)
-	completed_builds = len([b for b in builds if b.status == "Completed"])
+	completed_builds_list = [b for b in builds if b.status == "Completed"]
+	completed_builds = len(completed_builds_list)
 	progress_percent = round((completed_builds / total_builds) * 100, 2) if total_builds else 0
+
+	# current_version tracks the highest-sequence Completed build — recomputed
+	# here (rather than left as a static seed value) so it can never go stale
+	# the way it did before this build: falls back to the roadmap's own
+	# start_version if nothing is Completed yet.
+	current_version = (
+		max(completed_builds_list, key=lambda b: cint(b.sequence)).build_version
+		if completed_builds_list
+		else roadmap.start_version
+	)
 
 	builds_by_phase = {}
 	for b in builds:
@@ -1834,6 +2141,7 @@ def refresh_roadmap_progress(roadmap_code=None):
 				"progress_percent": progress_percent,
 				"active_phase": active_phase_code,
 				"active_build": active_build_code,
+				"current_version": current_version,
 			},
 			update_modified=False,
 		)

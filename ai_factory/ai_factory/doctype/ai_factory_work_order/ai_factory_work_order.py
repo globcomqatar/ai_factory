@@ -26,7 +26,16 @@ work_order_template (an optional AI Factory Work Order Template to pre-fill
 from) — see apply_work_order_template below. Since it runs first in
 validate(), on every save, applying the same template twice is a no-op: the
 second pass finds every field it would set already non-blank and changes
-nothing."""
+nothing.
+
+Retry & Recovery (v15.5.4 / Phase 2.5 extension) adds the one deliberate
+exception to "terminal means terminal": WORK_ORDER_STATUS_TRANSITIONS now
+lets a Failed Work Order move back to Ready. Completed and Cancelled still
+allow no way out at all. This is what lets
+ai_factory.ai_factory.work_order.retry_work_order (and, through it,
+ai_factory.ai_factory.orchestrator.resume_orchestrated_execution) resume an
+orchestrated run from its failed Work Order instead of every failure being
+permanent."""
 
 import frappe
 from frappe.model.document import Document
@@ -44,7 +53,13 @@ WORK_ORDER_STATUS_TRANSITIONS = {
 	"Ready": {"Ready", "Draft", "In Progress", "Cancelled"},
 	"In Progress": {"In Progress", "Blocked", "Completed", "Failed", "Cancelled"},
 	"Blocked": {"Blocked", "In Progress", "Failed", "Cancelled"},
-	**{status: {status} for status in TERMINAL_STATUSES},
+	# Failed is the one deliberate exception to "terminal means terminal" —
+	# v15.5.4 Retry & Recovery's retry_work_order (ai_factory.ai_factory.
+	# work_order) moves a Failed Work Order back to Ready so it, and
+	# whatever is downstream of it, can run again. Completed/Cancelled still
+	# allow no way out at all.
+	"Failed": {"Failed", "Ready"},
+	**{status: {status} for status in TERMINAL_STATUSES if status != "Failed"},
 }
 
 
