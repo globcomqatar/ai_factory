@@ -7,6 +7,7 @@ frappe.provide("ai_factory");
 ai_factory.SIDEBAR_NAV = [
 	{ key: "dashboard", label: "Dashboard", icon: "fa-line-chart", route: "ai-factory-dashboard" },
 	{ key: "command-center", label: "Command Center", icon: "fa-terminal", route: "ai-command-center" },
+	{ key: "ai-chat", label: "AI Chat", icon: "fa-comments", route: "ai-chat" },
 	{ key: "ai-command", label: "AI Command", icon: "fa-bolt", route: "List/AI Command" },
 	{ key: "settings", label: "Settings", icon: "fa-cog", route: "Form/AI Factory Settings" },
 ];

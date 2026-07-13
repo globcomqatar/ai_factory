@@ -44,6 +44,7 @@ app_include_css = "/assets/ai_factory/css/ai_factory_ui.css"
 page_js = {
 	"ai-factory-dashboard": "public/js/ai_factory_ui.js",
 	"ai-command-center": "public/js/ai_factory_ui.js",
+	"ai-chat": "public/js/ai_factory_ui.js",
 }
 
 # include js in doctype views
